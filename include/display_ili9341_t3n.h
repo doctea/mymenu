@@ -21,8 +21,9 @@
     #include "serial_output.h"
 #endif
 
-
-#define SPI_SPEED 50000000
+#ifndef SPI_SPEED
+    #define SPI_SPEED 50000000
+#endif
 
 class DisplayTranslator_ILI9341_T3N : public DisplayTranslator {
     public:
@@ -58,7 +59,7 @@ class DisplayTranslator_ILI9341_T3N : public DisplayTranslator {
         #endif
         tft->useFrameBuffer(true);
 
-        tft->setFrameRateControl(20);   // 20 to flicker less than 30!
+        tft->setFrameRateControl(30);   // 20 to flicker less than 30!
         tft->initDMASettings();
         tft->updateChangedAreasOnly(true);
         //tft->endUpdateAsync
@@ -72,7 +73,6 @@ class DisplayTranslator_ILI9341_T3N : public DisplayTranslator {
         //tft->setTextWrap(false);
         tft->println(F("DisplayTranslator_ILI9341 setup()!"));
         Debug_println(F("ili9341 did init()")); Serial_flush();
-        Debug_println(F("ili9341 did fillscreen()")); Serial_flush();
         //delay(500);
         // large block of text
         //testdrawtext("Lorem ipsum dolor sit amet, consectetur adipiscing elit. Curabitur adipiscing ante sed nibh tincidunt feugiat. Maecenas enim massa, fringilla sed malesuada et, malesuada sit amet turpis. Sed porttitor neque ut ante pretium vitae malesuada nunc bibendum. Nullam aliquet ultrices massa eu hendrerit. Ut sed nisi lorem. In vestibulum purus a tortor imperdiet posuere. ", ST77XX_WHITE);
