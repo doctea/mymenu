@@ -18,6 +18,8 @@ class SubMenuItem : public MenuItem {
         bool anchor_to_separator = true; // whether to anchor scroll so the last SeparatorMenuItem before currently_selected stays at the top
         int currently_selected = -1;
         int currently_opened = -1;
+        int visible_start_item = 0;
+        bool has_visible_start_item = false;
         MenuItemList *items = nullptr;
 
         SubMenuItem(const char *label, bool show_header = true, bool scrollable = true) : MenuItem(label) {
@@ -93,6 +95,88 @@ class SubMenuItem : public MenuItem {
             }
         }
 
+        virtual void on_hidden() override {
+            for (auto* item : *items) {
+                item->on_hidden();
+            }
+        }
+
+        int get_visible_start(int available_height, int min_item_h) {
+            if (!scrollable || items->size() == 0) {
+                visible_start_item = 0;
+                has_visible_start_item = true;
+                return 0;
+            }
+
+            int total_height = 0;
+            for (int i = 0; i < (int)items->size(); ++i) {
+                int16_t height = 0;
+                #if MENU_PERF_PARTIAL_UPDATES
+                    height = items->get(i)->get_cached_draw_height();
+                #endif
+                total_height += (height > 0) ? height : min_item_h;
+            }
+            if (total_height <= available_height) {
+                visible_start_item = 0;
+                has_visible_start_item = true;
+                return 0;
+            }
+
+            const int default_start = constrain(currently_selected - 2, 0, (int)items->size() - 1);
+            if (anchor_to_separator && currently_selected > 0) {
+                int section_start = -1;
+                for (int i = currently_selected - 1; i >= 0; --i) {
+                    if (items->get(i)->is_separator()) {
+                        section_start = i;
+                        break;
+                    }
+                }
+                if (section_start >= 0) {
+                    int section_height = 0;
+                    for (int i = section_start; i < (int)items->size(); ++i) {
+                        if (i > section_start && items->get(i)->is_separator()) break;
+                        int16_t height = 0;
+                        #if MENU_PERF_PARTIAL_UPDATES
+                            height = items->get(i)->get_cached_draw_height();
+                        #endif
+                        section_height += (height > 0) ? height : min_item_h;
+                    }
+                    if (section_height <= available_height) {
+                        visible_start_item = section_start;
+                        has_visible_start_item = true;
+                        return section_start;
+                    }
+                }
+            }
+
+            if (has_visible_start_item && visible_start_item <= currently_selected) {
+                int visible_height = 0;
+                for (int i = visible_start_item; i <= currently_selected; ++i) {
+                    int16_t height = 0;
+                    #if MENU_PERF_PARTIAL_UPDATES
+                        height = items->get(i)->get_cached_draw_height();
+                    #endif
+                    visible_height += (height > 0) ? height : min_item_h;
+                }
+                if (visible_height <= available_height) return visible_start_item;
+            }
+
+            int start_item = constrain(currently_selected, 0, (int)items->size() - 1);
+            int visible_height = 0;
+            for (int i = start_item; i >= default_start; --i) {
+                int16_t height = 0;
+                #if MENU_PERF_PARTIAL_UPDATES
+                    height = items->get(i)->get_cached_draw_height();
+                #endif
+                visible_height += (height > 0) ? height : min_item_h;
+                if (visible_height > available_height) break;
+                start_item = i;
+            }
+            visible_start_item = start_item;
+            has_visible_start_item = true;
+            return start_item;
+        }
+
         //bool needs_redraw = true;
         int previously_selected = -2;
         virtual int display(Coord pos, bool selected, bool opened) override {
@@ -101,94 +185,38 @@ class SubMenuItem : public MenuItem {
             int y = header(this->label, pos, selected, opened);
             colours(false,this->default_fg,this->default_bg);
 
-            if (is_opened() && this->items->get(currently_opened)->allow_takeover())
+            if (is_opened() && this->items->get(currently_opened)->allow_takeover()) {
+                for (auto* item : *items)
+                    if (item != this->items->get(currently_opened)) item->on_hidden();
                 return this->items->get(currently_selected)->display(Coord(0,y), true, true);
-
-            int start_item;
-            if (!scrollable) {
-                start_item = 0;
-            } else {
-                const int available_height = tft->height() - y;
-
-                // Conservative per-item height for non-PERF estimates: getSingleRowHeight()*3 (=24px).
-                // getRowHeight() is NOT used here because it depends on the current text-size state,
-                // which is undefined at this point in the call and varies frame to frame, causing
-                // the height check to non-deterministically pass or fail (flickering).
-                const int min_item_h = tft->getSingleRowHeight() * 3;
-
-                // If all items fit in the available space, no scrolling is needed
-                int total_height = 0;
-                #if MENU_PERF_PARTIAL_UPDATES
-                    for (int i = 0; i < (int)items->size(); ++i) {
-                        const int16_t h = items->get(i)->get_cached_draw_height();
-                        total_height += (h > 0) ? h : min_item_h;
-                    }
-                #else
-                    total_height = (int)items->size() * min_item_h;
-                #endif
-
-                if (total_height <= available_height) {
-                    start_item = 0;
-                } else {
-                    const int default_start = constrain(currently_selected - 2, 0, (int)this->items->size() - 1);
-                    int sep_idx = -1;
-                    if (anchor_to_separator && currently_selected > 0) {
-                        for (int i = currently_selected - 1; i >= 0; --i) {
-                            if (items->get(i)->is_separator()) {
-                                sep_idx = i;
-                                break;
-                            }
-                        }
-                    }
-                    if (sep_idx >= 0) {
-                        // Estimate pixel height of items sep_idx..currently_selected inclusive
-                        int estimated_height = 0;
-                        for (int i = sep_idx; i <= currently_selected; ++i) {
-                            #if MENU_PERF_PARTIAL_UPDATES
-                                const int16_t h = items->get(i)->get_cached_draw_height();
-                                estimated_height += (h > 0) ? h : min_item_h;
-                            #else
-                                estimated_height += min_item_h;
-                            #endif
-                        }
-                        start_item = (estimated_height <= available_height) ? sep_idx : default_start;
-                    } else {
-                        start_item = default_start;
-                    }
-                }
             }
+
+            const int available_height = tft->height() - y;
+            const int min_item_h = tft->getSingleRowHeight() * 3;
+            const int start_item = get_visible_start(available_height, min_item_h);
 
             if (opened || this->always_show) {
                 auto it = items->begin();
-                for (int s = 0; s < start_item && it != items->end(); ++s, ++it) {}  // fast-forward through the iterator to the start_item index
-                // Serial.printf("submenuitem#display starting at item %i of %i\n", start_item, items->size()); Serial.flush();
+                for (int s = 0; s < start_item && it != items->end(); ++s, ++it) (*it)->on_hidden();
                 for (int i = start_item; it != items->end(); ++it, ++i) {
                     if (this->debug) { Serial_printf("submenuitem#display rendering item %i..\n", i); Serial_flush(); }
                     y = tft->getCursorY();
-
                     tft->setTextColor(this->default_fg, this->default_bg);
-                    pos.x = 0; pos.y = tft->getCursorY();
+                    pos.x = 0;
+                    pos.y = tft->getCursorY();
                     MenuItem *item = *it;
-                    // Serial.printf("got item %i: %s\n", i, item->label); Serial.flush();
-                    // Serial.printf("submenuitem#display about to call display on item %i; currently_selected=%i, currently_opened=%i\n", i, this->currently_selected, this->currently_opened); Serial.flush();
-                    y = item->display(
-                        pos, i==this->currently_selected, i==this->currently_opened
-                    );
-                    //Serial.printf("submenuitem#display finished display on item %i\n", i); Serial.flush();            
+                    y = item->display(pos, i == this->currently_selected, i == this->currently_opened);
                     tft->setTextColor(this->default_fg, this->default_bg);
-                    y = this->tft->getCursorY();
-
-                    if (y>=this->tft->height()) 
+                    y = tft->getCursorY();
+                    if (y >= tft->height()) {
+                        for (++it; it != items->end(); ++it) (*it)->on_hidden();
                         break;
+                    }
                 }
-                // Serial.printf("submenuitem#display finished rendering items, y=%i, tft->height()=%i\n", y, this->tft->height()); Serial.flush();
-                // blank to bottom of screen
-                //if (this->debug) { Serial.printf("submenuitem#display blanking\n"); Serial.flush(); }
-                if (!always_show && y < tft->height()) {
+                if (!always_show && y < tft->height())
                     tft->drawRect(0, y, 0, tft->height(), BLACK);
-                }
-                //if (this->debug) { Serial.printf("submenuitem#display finished\n"); Serial.flush(); }
             } else {
+                this->on_hidden();
                 tft->printf("[%i sub-items...]\n", this->items->size());
                 y = tft->getCursorY();
             }
@@ -238,6 +266,23 @@ class SubMenuItem : public MenuItem {
             } else {
                 return this->items->get(currently_opened)->knob_right();
             }
+        }
+
+        virtual bool transfer_opened_item(MenuItem *from, MenuItem *to) override {
+            if (from == nullptr || to == nullptr || from == to || items == nullptr || currently_opened < 0)
+                return false;
+            MenuItem *opened = items->get(currently_opened);
+            if (opened != from)
+                return opened != nullptr && opened->transfer_opened_item(from, to);
+            for (int index = 0; index < (int)items->size(); ++index) {
+                if (items->get(index) == to) {
+                    currently_selected = currently_opened = index;
+                    IF_MENU_PERF_PARTIAL_UPDATES(from->post_event(REDRAW_ON_CLOSE | REDRAW_ON_DESELECTION | REDRAW_ON_INVALIDATE);)
+                    IF_MENU_PERF_PARTIAL_UPDATES(to->post_event(REDRAW_ON_OPEN | REDRAW_ON_SELECTION | REDRAW_ON_INVALIDATE);)
+                    return true;
+                }
+            }
+            return false;
         }
 
         virtual bool button_select() override {

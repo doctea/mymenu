@@ -915,6 +915,23 @@ class Menu {
         page_t *get_selected_page() {
             return this->selected_page;
         }
+        bool transfer_opened_item(MenuItem *from, MenuItem *to) {
+            if (from == nullptr || to == nullptr || from == to || selected_page == nullptr ||
+                selected_page->items == nullptr || selected_page->currently_opened < 0)
+                return false;
+            MenuItem *opened = selected_page->items->get(selected_page->currently_opened);
+            if (opened != from)
+                return opened != nullptr && opened->transfer_opened_item(from, to);
+            for (int index = 0; index < (int)selected_page->items->size(); ++index) {
+                if (selected_page->items->get(index) == to) {
+                    selected_page->currently_selected = selected_page->currently_opened = index;
+                    IF_MENU_PERF_PARTIAL_UPDATES(from->post_event(REDRAW_ON_CLOSE | REDRAW_ON_DESELECTION | REDRAW_ON_INVALIDATE);)
+                    IF_MENU_PERF_PARTIAL_UPDATES(to->post_event(REDRAW_ON_OPEN | REDRAW_ON_SELECTION | REDRAW_ON_INVALIDATE);)
+                    return true;
+                }
+            }
+            return false;
+        }
         page_t *get_next_page() {
             if (pages->size()==0)
                 return nullptr;
@@ -945,6 +962,8 @@ class Menu {
         void select_page(unsigned int p, bool unwind = true) {
             // unselect current first
             if (this->selected_page!=nullptr) {
+                if (this->selected_page->items != nullptr)
+                    for (auto* item : *this->selected_page->items) item->on_hidden();
                 if (unwind) {
                     this->unwind_page_opened_state(this->selected_page);
                 }

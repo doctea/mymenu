@@ -312,6 +312,7 @@ class MenuItem {
         virtual void update_ticks(unsigned long ticks) {
             // nothing to do by default
         };
+        virtual void on_hidden() {}
 
         virtual const char *get_label() {
             return this->label;
@@ -338,6 +339,7 @@ class MenuItem {
         virtual bool knob_left();
         virtual bool knob_right();
         virtual bool allow_takeover();
+        virtual bool transfer_opened_item(MenuItem *, MenuItem *) { return false; }
         // When true, SubMenuItemBar will render this control once more after row layout
         // so it can draw an overlay/popout while opened.
         virtual bool wants_fullscreen_overlay_when_opened_in_bar() { return false; }

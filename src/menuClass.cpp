@@ -285,26 +285,24 @@ int Menu::display() {
         // Requires bottoms_computed so we can use exact panel_bottom heights rather than unreliable
         // getRowHeight() estimates (whose result depends on the current text-size state).
         int page_sep_idx = -1;
+        bool section_anchor_fits = false;
         if (selected_page->anchor_to_separator && bottoms_computed && currently_selected > 0 &&
             panel_bottom[currently_selected] > 0) {
             for (int i = currently_selected - 1; i >= 0; --i) {
                 if (items->get(i)->is_separator()) { page_sep_idx = i; break; }
             }
             if (page_sep_idx >= 0 && selected_page->item_height != nullptr) {
-                // Sum measured per-item heights from the separator to end of page.
-                // Using item_height[] gives accurate section size regardless of whether those
-                // items were on-screen during the first full render pass.  Falls back gracefully
-                // (does nothing) if any height in the section hasn't been measured yet.
                 const int avail = tft->height() - this->list_area_start_y;
                 int section_h = 0;
-                bool section_known = true;
                 for (int j = page_sep_idx; j < (int)items->size(); ++j) {
+                    if (j > page_sep_idx && items->get(j)->is_separator()) break;
                     const int16_t h = selected_page->item_height[j];
-                    if (h == 0) { section_known = false; break; }
-                    section_h += h;
+                    section_h += (h > 0) ? h : tft->getSingleRowHeight() * 2;
                 }
-                if (section_known && section_h > 0 && section_h <= avail)
+                if (section_h > 0 && section_h <= avail) {
                     start_panel = page_sep_idx;
+                    section_anchor_fits = true;
+                }
             }
         }
 
@@ -321,7 +319,7 @@ int Menu::display() {
         // Uses measured per-item heights (item_height[]) for accuracy; skips any
         // candidate window that contains items whose height hasn't been seen yet.
         int scroll_ceiling_dbg = -1;
-        if (bottoms_computed && (int)items->size() > 1 && selected_page->item_height != nullptr) {
+        if (!section_anchor_fits && bottoms_computed && (int)items->size() > 1 && selected_page->item_height != nullptr) {
             const int sf_avail = tft->height() - list_area_start_y;
             const int n_items  = (int)items->size();
             // Find the leftmost contiguous known suffix by scanning right-to-left until a gap (h==0).
@@ -351,7 +349,7 @@ int Menu::display() {
         // Uses measured heights where known (the selected item is re-measured every frame
         // it's on screen), else panel_bottom[] differences, which are estimates for items
         // that were off-screen during the full pass and get corrected once measured.
-        if (bottoms_computed && selected_page->scrollable && selected_page->item_height != nullptr &&
+        if (!section_anchor_fits && bottoms_computed && selected_page->scrollable && selected_page->item_height != nullptr &&
             currently_selected >= 0 && currently_selected < (int)items->size()) {
             const int avail = tft->height() - list_area_start_y;
             auto height_of = [&](int j) -> int {
@@ -555,7 +553,7 @@ int Menu::display() {
         //if (debug) { Serial.println("display()=> about to start drawing the items.."); Serial_flush(); }
         // start_panel is the number of panels to skip from the top in order to get the selected panel on screen, so we need to get an iterator to that point in the list before we start rendering
         auto it = items->begin();
-        for (int_fast16_t s = 0; s < start_panel && it != items->end(); ++s, ++it) {}
+        for (int_fast16_t s = 0; s < start_panel && it != items->end(); ++s, ++it) (*it)->on_hidden();
         
         #if MENU_PERF_PARTIAL_UPDATES
             int list_bottom_y = list_start_y; // track where list actually ends
@@ -572,6 +570,7 @@ int Menu::display() {
         for (int_fast16_t i = start_panel; it != items->end(); ++it, ++i) {
             //if (debug) { Serial.printf("display()=> about to get item %i\n", i); Serial_flush(); }
             MenuItem *item = *it;
+            if (y >= tft->height()) item->on_hidden();
 
             //int time = millis();
             //Serial.printf("Menu rendering item %i [selected #%i, opened #%i]\n", i, currently_selected, currently_opened);
