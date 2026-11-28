@@ -109,7 +109,7 @@ class SelectorControl : public MenuItem {
             return fmt;
         }
         virtual const char *getFormattedValue(float v) {
-            if (abs(v-(int)v)>0.01)
+            if (fabsf(v-(int)v)>0.01)
                 snprintf(fmt, 20, "%3.2f", v);
             else        // don't print .00 fractional part if there isn't one
                 snprintf(fmt, 20, "%3i", (int)v);

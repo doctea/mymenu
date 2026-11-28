@@ -171,6 +171,135 @@ public:
     const MenuItem** end()   const { return (const MenuItem**)_items + _count; }
 };
 
+struct MenuViewportResult {
+    int16_t start = 0;
+    int16_t section_start = -1;
+    bool has_visible_start = false;
+};
+
+inline MenuViewportResult calculate_menu_viewport(
+    MenuItemList *items,
+    const int16_t *item_height,
+    const int16_t *item_bottom,
+    int currently_selected,
+    int available_height,
+    int list_start_y,
+    int fallback_height,
+    bool scrollable,
+    bool anchor_to_separator,
+    bool heights_are_valid,
+    int previous_start,
+    int previous_section_start,
+    bool has_previous_start,
+    int scroll_cutoff = -1,
+    int start_adjustment = 0
+) {
+    MenuViewportResult result;
+    const int item_count = items != nullptr ? (int)items->size() : 0;
+    if (!scrollable || item_count == 0 || currently_selected < 0 ||
+        currently_selected >= item_count) {
+        result.has_visible_start = true;
+        return result;
+    }
+
+    auto height_of = [=](int index) -> int {
+        if (item_height != nullptr && item_height[index] > 0)
+            return item_height[index];
+        if (item_bottom != nullptr && item_bottom[index] > 0) {
+            const int top = index > 0 ? item_bottom[index - 1] : list_start_y;
+            return max(fallback_height, (int)item_bottom[index] - top);
+        }
+        return fallback_height;
+    };
+
+    int total_height = 0;
+    for (int index = 0; index < item_count; ++index)
+        total_height += height_of(index);
+
+    if (total_height <= available_height) {
+        result.has_visible_start = true;
+        return result;
+    }
+
+    int start = 0;
+    if (heights_are_valid && item_bottom != nullptr && scroll_cutoff >= 0) {
+        if (item_bottom[currently_selected] >= scroll_cutoff) {
+            start = max(0, currently_selected - 1);
+            int count_y = item_bottom[currently_selected];
+            for (int index = currently_selected; index > 0; --index) {
+                count_y -= item_bottom[index];
+                if (count_y + item_bottom[currently_selected] < available_height / 2) {
+                    start = index;
+                    break;
+                }
+            }
+        }
+    } else {
+        start = max(0, currently_selected - 2);
+    }
+    start = constrain(start - start_adjustment, 0, item_count - 1);
+
+    int section_start = -1;
+    bool section_fits = false;
+    if (anchor_to_separator && currently_selected > 0 && heights_are_valid) {
+        for (int index = currently_selected - 1; index >= 0; --index) {
+            if (items->get(index)->is_separator()) {
+                section_start = index;
+                break;
+            }
+        }
+        if (section_start >= 0) {
+            int section_height = 0;
+            for (int index = section_start; index <= currently_selected; ++index)
+                section_height += height_of(index);
+            if (section_height <= available_height) {
+                start = section_start;
+                section_fits = true;
+            }
+        }
+    }
+
+    if (!section_fits && item_height != nullptr && heights_are_valid) {
+        int suffix_height = 0;
+        int scroll_ceiling = -1;
+        for (int index = item_count - 1; index >= 0; --index) {
+            if (item_height[index] == 0)
+                break;
+            suffix_height += item_height[index];
+            if (suffix_height > available_height)
+                break;
+            scroll_ceiling = index;
+        }
+        if (scroll_ceiling >= 0)
+            start = min(start, scroll_ceiling);
+    }
+
+    if (!section_fits && scrollable) {
+        int needed = 0;
+        for (int index = start; index <= currently_selected; ++index)
+            needed += height_of(index);
+        while (start < currently_selected && needed > available_height) {
+            needed -= height_of(start);
+            ++start;
+        }
+    }
+
+    if (section_start >= 0 && has_previous_start &&
+        previous_section_start == section_start &&
+        previous_start >= section_start && previous_start <= currently_selected) {
+        int previous_height = 0;
+        for (int index = previous_start; index <= currently_selected; ++index)
+            previous_height += height_of(index);
+        if (previous_height <= available_height)
+            start = previous_start;
+    }
+
+    result.start = constrain(start, 0, item_count - 1);
+    result.section_start = section_start;
+    result.has_visible_start = true;
+    return result;
+}
+
 struct page_group_t; // forward declaration for page_t
 struct page_t {
     page_group_t *group = nullptr;

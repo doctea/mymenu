@@ -255,138 +255,34 @@ int Menu::display() {
             return 0;
         }
 
-        // find number of panels to offset in order to ensure that selected panel is on screen?
-        int start_panel = 0;
-        if (bottoms_computed && this->selected_page->scrollable && currently_selected >= 0 && currently_selected < (int)items->size() && panel_bottom[currently_selected] >= screen_height_cutoff) {
-            start_panel = currently_selected - 1;
-            // Count backwards to find how many panels to scroll so currently_selected is on screen.
-            int count_y = panel_bottom[currently_selected];
-            for (unsigned int i = currently_selected ; i > 0 ; i--) {
-                count_y -= panel_bottom[i];
-                if (count_y + panel_bottom[currently_selected] < tft->height() / 2) {
-                    start_panel = i;
-                    break;
-                }
-            }
-            start_panel = constrain(start_panel, 0, (int)items->size()-1);
-        } else {
-            start_panel = 0;
-        }
-
-        #ifndef ALT_MENU_POSITIONING
-            if(this->selected_page->scrollable)
-                start_panel = constrain(start_panel-2, 0, (int)items->size()-1);
-            // ^^^ whether this is useful appears to depend on what menus we're on... disabled it for better behaviour on the ParameterInput pages on Microlidian
-            // TODO: fix this behaviour once and for all
+        const int available_height = tft->height() - this->list_area_start_y;
+        #ifdef ALT_MENU_POSITIONING
+            const int start_adjustment = 0;
+        #else
+            const int start_adjustment = 2;
         #endif
-
-        // Separator anchoring: pin the last SeparatorMenuItem before currently_selected at the top of the list.
-        // Applied after the -2 adjustment so it takes priority.
-        // Requires bottoms_computed so we can use exact panel_bottom heights rather than unreliable
-        // getRowHeight() estimates (whose result depends on the current text-size state).
-        int page_sep_idx = -1;
-        bool section_anchor_fits = false;
-        if (selected_page->anchor_to_separator && bottoms_computed && currently_selected > 0 &&
-            panel_bottom[currently_selected] > 0) {
-            for (int i = currently_selected - 1; i >= 0; --i) {
-                if (items->get(i)->is_separator()) { page_sep_idx = i; break; }
-            }
-            if (page_sep_idx >= 0 && selected_page->item_height != nullptr) {
-                // Keep the current section's visible prefix together as selection moves through it.
-                const int avail = tft->height() - this->list_area_start_y;
-                int section_h = 0;
-                for (int j = page_sep_idx; j < (int)items->size(); ++j) {
-                    if (j > currently_selected) break;
-                    const int16_t h = selected_page->item_height[j];
-                    section_h += (h > 0) ? h : tft->getSingleRowHeight() * 2;
-                }
-                if (section_h > 0 && section_h <= avail) {
-                    start_panel = page_sep_idx;
-                    section_anchor_fits = true;
-                }
-            }
-        }
-
-        // If all items fit inside the screen list area, no scrolling is needed.
-        // panel_bottom stores absolute cumulative Y values from a full top-to-bottom pass,
-        // so panel_bottom[last] <= tft->height() means every item is on screen.
-        if (bottoms_computed && (int)items->size() > 0 &&
-            panel_bottom[(int)items->size() - 1] <= tft->height()) {
-            start_panel = 0;
-        }
-
-        // Scroll floor: once the backward scan would scroll past the point where all
-        // remaining items fit on-screen, lock start_panel at that ceiling position.
-        // Uses measured per-item heights (item_height[]) for accuracy; skips any
-        // candidate window that contains items whose height hasn't been seen yet.
-        int scroll_ceiling_dbg = -1;
-        if (!section_anchor_fits && bottoms_computed && (int)items->size() > 1 && selected_page->item_height != nullptr) {
-            const int sf_avail = tft->height() - list_area_start_y;
-            const int n_items  = (int)items->size();
-            // Find the leftmost contiguous known suffix by scanning right-to-left until a gap (h==0).
-            int first_known = n_items;
-            for (int j = n_items - 1; j >= 1; --j) {
-                if (selected_page->item_height[j] == 0) break;
-                first_known = j;
-            }
-            // Accumulate a suffix sum right-to-left.  The sum grows monotonically as j decreases,
-            // so the first j where the sum exceeds avail ends the search.
-            int suffix_sum = 0;
-            for (int j = n_items - 1; j >= first_known; --j) {
-                suffix_sum += selected_page->item_height[j];
-                if (suffix_sum <= sf_avail)
-                    scroll_ceiling_dbg = j;
-                else
-                    break; // sum already exceeds avail; no further-left position will fit
-            }
-            if (scroll_ceiling_dbg >= 0 && start_panel > scroll_ceiling_dbg)
-                start_panel = scroll_ceiling_dbg;
-        }
-
-        // Keep the selected item entirely on screen. The heuristics above assume short
-        // items, so a tall selected item (or one that grew when opened, which panel_bottom[]
-        // doesn't reflect until a full recalculation) can end up partly or wholly below the
-        // screen. Scroll forward, never past the selected item itself, until it fits.
-        // Uses measured heights where known (the selected item is re-measured every frame
-        // it's on screen), else panel_bottom[] differences, which are estimates for items
-        // that were off-screen during the full pass and get corrected once measured.
-        if (!section_anchor_fits && bottoms_computed && selected_page->scrollable && selected_page->item_height != nullptr &&
-            currently_selected >= 0 && currently_selected < (int)items->size()) {
-            const int avail = tft->height() - list_area_start_y;
-            auto height_of = [&](int j) -> int {
-                if (selected_page->item_height[j] > 0) return selected_page->item_height[j];
-                const int top = j > 0 ? panel_bottom[j - 1] : list_area_start_y;
-                return max(1, (int)panel_bottom[j] - top);
-            };
-            int needed = 0;
-            for (int j = start_panel; j <= currently_selected; ++j)
-                needed += height_of(j);
-            while (start_panel < currently_selected && needed > avail) {
-                needed -= height_of(start_panel);
-                start_panel++;
-            }
-        }
-
-        if (bottoms_computed && selected_page->scrollable && page_sep_idx >= 0 &&
-            selected_page->item_height != nullptr && currently_selected >= 0 &&
-            currently_selected < (int)items->size() &&
-            panel_bottom[(int)items->size() - 1] > tft->height()) {
-            const int previous_start = selected_page->visible_start_panel;
-            if (selected_page->visible_section_start == page_sep_idx &&
-                previous_start >= page_sep_idx && previous_start <= currently_selected) {
-                int needed = 0;
-                for (int j = previous_start; j <= currently_selected; ++j) {
-                    const int16_t h = selected_page->item_height[j];
-                    needed += h > 0 ? h : tft->getSingleRowHeight() * 2;
-                }
-                if (needed <= tft->height() - list_area_start_y)
-                    start_panel = previous_start;
-            }
-            selected_page->visible_start_panel = start_panel;
-            selected_page->visible_section_start = page_sep_idx;
-        } else if (bottoms_computed) {
-            selected_page->visible_start_panel = start_panel;
-            selected_page->visible_section_start = -1;
+        MenuViewportResult viewport = calculate_menu_viewport(
+            items,
+            selected_page->item_height,
+            panel_bottom,
+            currently_selected,
+            available_height,
+            this->list_area_start_y,
+            tft->getSingleRowHeight() * 2,
+            selected_page->scrollable,
+            selected_page->anchor_to_separator,
+            bottoms_computed,
+            selected_page->visible_start_panel,
+            selected_page->visible_section_start,
+            true,
+            screen_height_cutoff,
+            start_adjustment
+        );
+        int start_panel = viewport.start;
+        const int page_sep_idx = viewport.section_start;
+        if (bottoms_computed) {
+            selected_page->visible_start_panel = viewport.start;
+            selected_page->visible_section_start = viewport.section_start;
         }
 
         #ifdef DEBUG_MENU_SCROLL
@@ -395,8 +291,8 @@ int Menu::display() {
             const int _avail = tft->height() - this->list_area_start_y;
             const int _cs_clamped = (currently_selected >= 0 && currently_selected < _n) ? currently_selected : 0;
             Serial_printf(
-                "[SCROLL] cs=%d sp=%d sep=%d ceil=%d | avail=%d lasy=%d | pb[cs]=%d pb[N-1]=%d | ih[cs]=%d ih[N-1]=%d | n=%d\n",
-                currently_selected, start_panel, page_sep_idx, scroll_ceiling_dbg,
+                "[SCROLL] cs=%d sp=%d sep=%d | avail=%d lasy=%d | pb[cs]=%d pb[N-1]=%d | ih[cs]=%d ih[N-1]=%d | n=%d\n",
+                currently_selected, start_panel, page_sep_idx,
                 _avail, this->list_area_start_y,
                 (int)panel_bottom[_cs_clamped],
                 _n > 0 ? (int)panel_bottom[_n - 1] : -1,
