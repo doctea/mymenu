@@ -132,9 +132,20 @@ class SubMenuItem : public MenuItem {
                     }
                 }
                 if (section_start >= 0) {
+                    if (has_visible_start_item && visible_start_item > section_start &&
+                        visible_start_item <= currently_selected) {
+                        int visible_height = 0;
+                        for (int i = visible_start_item; i <= currently_selected; ++i) {
+                            int16_t height = 0;
+                            #if MENU_PERF_PARTIAL_UPDATES
+                                height = items->get(i)->get_cached_draw_height();
+                            #endif
+                            visible_height += (height > 0) ? height : min_item_h;
+                        }
+                        if (visible_height <= available_height) return visible_start_item;
+                    }
                     int section_height = 0;
-                    for (int i = section_start; i < (int)items->size(); ++i) {
-                        if (i > section_start && items->get(i)->is_separator()) break;
+                    for (int i = section_start; i <= currently_selected; ++i) {
                         int16_t height = 0;
                         #if MENU_PERF_PARTIAL_UPDATES
                             height = items->get(i)->get_cached_draw_height();

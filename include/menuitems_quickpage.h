@@ -10,6 +10,7 @@ class QuickPagesMenuItem : public MenuItem {
         QuickPagesMenuItem(const char *label) : MenuItem(label) {}
 
         int selected_value_index = -1;
+        int last_history_generation = -1;
         //int start_at = 0;
 
         virtual int display_entry(int o, bool opened = false) {
@@ -28,11 +29,17 @@ class QuickPagesMenuItem : public MenuItem {
             pos.y = header(label, pos, selected, opened);
             tft->setTextSize(2);
 
-            if (selected_value_index<0 && menu->quick_page_history_total>0) {
-                selected_value_index = 0;
+            int count = menu->quick_page_history_total;
+            if (last_history_generation != menu->quick_page_history_generation) {
+                selected_value_index = menu->recent_quick_page_count > 1 ? 1 : (count > 0 ? 0 : -1);
+                last_history_generation = menu->quick_page_history_generation;
+            } else if (selected_value_index < 0 && count > 0) {
+                selected_value_index = menu->recent_quick_page_count > 1 ? 1 : 0;
+            } else if (selected_value_index >= count) {
+                selected_value_index = count - 1;
             }
-            for (int i = 0 ; i < menu->NUM_QUICK_PAGE_HISTORY ; i++) {
-                int o = (i + selected_value_index) % menu->NUM_QUICK_PAGE_HISTORY;
+            for (int i = 0; i < count; i++) {
+                int o = (i + selected_value_index) % count;
 
                 pos.y = this->display_entry(o, opened);
 
@@ -43,24 +50,33 @@ class QuickPagesMenuItem : public MenuItem {
         }
 
         virtual bool knob_left() override {
+            int count = menu->quick_page_history_total;
+            if (count <= 0)
+                return false;
             selected_value_index--;
             if (selected_value_index < 0)
-                selected_value_index = menu->quick_page_history_total-1;
+                selected_value_index = count - 1;
             return true;
         }
 
         virtual bool knob_right() override {
+            int count = menu->quick_page_history_total;
+            if (count <= 0)
+                return false;
             selected_value_index++;
-            if (selected_value_index >= (int)menu->quick_page_history_total)
+            if (selected_value_index >= count)
                 selected_value_index = 0;
             return true;
         }
 
         virtual bool button_select() override {
-            if (selected_value_index<0)
+            if (selected_value_index < 0 || selected_value_index >= menu->quick_page_history_total)
                 return false;
-            if (this->debug) Serial_printf("button_select for value %i (%i, %s)\n", selected_value_index, menu->quick_pages[selected_value_index], menu->get_quick_page(selected_value_index)->title);
-            menu->quickjump_to_page(menu->quick_pages[selected_value_index].page_index);
+            page_t *page = menu->get_quick_page(selected_value_index);
+            if (page == nullptr)
+                return false;
+            if (this->debug) Serial_printf("button_select for QuickJump value %i (%s)\n", selected_value_index, page->title);
+            menu->quickjump_to_page(menu->get_index_for_page(page));
             return false;
         }
 
@@ -139,9 +155,12 @@ class CustomQuickPagesMenuItem : virtual public QuickPagesMenuItem {
         virtual bool button_select() override {
             if (selected_value_index<0)
                 return false;
-            if (this->debug) Serial_printf("button_select for value %i (%i, %s)\n", selected_value_index, pages->get(selected_value_index), menu->get_quick_page(selected_value_index)->title);
+            page_t *page = pages->get(selected_value_index);
+            if (page == nullptr)
+                return false;
+            if (this->debug) Serial_printf("button_select for custom page %i (%s)\n", selected_value_index, page->title);
             // todo: why isn't this properly opening the page and selecting first item?!
-            menu->quickjump_to_page(menu->get_page_index_for_name(pages->get(selected_value_index)->title));
+            menu->quickjump_to_page(menu->get_index_for_page(page));
             //page_t * selected_page = menu->get_selected_page();
             return false;
         }
@@ -203,7 +222,10 @@ class AllPagesIndexMenuItem : public QuickPagesMenuItem {
         virtual bool button_select() override {
             if (selected_value_index<0)
                 return false;
-            if (this->debug) Serial_printf("button_select for value %i (%i, %s)\n", selected_value_index, menu->quick_pages[selected_value_index], menu->get_quick_page(selected_value_index)->title);
+            page_t *page = menu->get_page(selected_value_index);
+            if (page == nullptr)
+                return false;
+            if (this->debug) Serial_printf("button_select for page %i (%s)\n", selected_value_index, page->title);
             menu->quickjump_to_page(selected_value_index);
             return false;
         }
@@ -362,8 +384,11 @@ class PageGroupIndexMenuItem : public AllPagesIndexMenuItem {
                 selected_page_within_group_index = 0;
                 return false;
             } else {
-                if (this->debug) Serial_printf("button_select for value %i (%i, %s)\n", selected_value_index, menu->quick_pages[selected_value_index], menu->get_quick_page(selected_value_index)->title);
-                menu->quickjump_to_page(menu->get_index_for_page(this->get_selected_page_within_group()));
+                page_t *page = this->get_selected_page_within_group();
+                if (page == nullptr)
+                    return false;
+                if (this->debug) Serial_printf("button_select for group page %i (%s)\n", selected_value_index, page->title);
+                menu->quickjump_to_page(menu->get_index_for_page(page));
                 return false;
             }
         }

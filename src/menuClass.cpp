@@ -292,10 +292,11 @@ int Menu::display() {
                 if (items->get(i)->is_separator()) { page_sep_idx = i; break; }
             }
             if (page_sep_idx >= 0 && selected_page->item_height != nullptr) {
+                // Keep the current section's visible prefix together as selection moves through it.
                 const int avail = tft->height() - this->list_area_start_y;
                 int section_h = 0;
                 for (int j = page_sep_idx; j < (int)items->size(); ++j) {
-                    if (j > page_sep_idx && items->get(j)->is_separator()) break;
+                    if (j > currently_selected) break;
                     const int16_t h = selected_page->item_height[j];
                     section_h += (h > 0) ? h : tft->getSingleRowHeight() * 2;
                 }
@@ -364,6 +365,28 @@ int Menu::display() {
                 needed -= height_of(start_panel);
                 start_panel++;
             }
+        }
+
+        if (bottoms_computed && selected_page->scrollable && page_sep_idx >= 0 &&
+            selected_page->item_height != nullptr && currently_selected >= 0 &&
+            currently_selected < (int)items->size() &&
+            panel_bottom[(int)items->size() - 1] > tft->height()) {
+            const int previous_start = selected_page->visible_start_panel;
+            if (selected_page->visible_section_start == page_sep_idx &&
+                previous_start >= page_sep_idx && previous_start <= currently_selected) {
+                int needed = 0;
+                for (int j = previous_start; j <= currently_selected; ++j) {
+                    const int16_t h = selected_page->item_height[j];
+                    needed += h > 0 ? h : tft->getSingleRowHeight() * 2;
+                }
+                if (needed <= tft->height() - list_area_start_y)
+                    start_panel = previous_start;
+            }
+            selected_page->visible_start_panel = start_panel;
+            selected_page->visible_section_start = page_sep_idx;
+        } else if (bottoms_computed) {
+            selected_page->visible_start_panel = start_panel;
+            selected_page->visible_section_start = -1;
         }
 
         #ifdef DEBUG_MENU_SCROLL
@@ -675,8 +698,10 @@ int Menu::display() {
                 }
             }
 
-            if (bottoms_computed && y >= this->tft->height())
+            if (bottoms_computed && y >= this->tft->height()) {
+                for (++it; it != items->end(); ++it) (*it)->on_hidden();
                 break;
+            }
         }
         
         #if MENU_PERF_PARTIAL_UPDATES

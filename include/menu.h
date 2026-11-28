@@ -181,6 +181,8 @@ struct page_t {
     int16_t currently_opened = -1;
     int16_t *panel_bottom = nullptr;  // abs Y of each item's bottom; used by backward scan (tolerates estimates)
     int16_t *item_height  = nullptr;  // measured height of each item; 0 = not yet seen on-screen
+    int16_t visible_start_panel = 0;
+    int16_t visible_section_start = -1;
     int16_t num_panels = 0;
     MenuItemList *items = nullptr;
     bool scrollable = true;
@@ -214,7 +216,6 @@ class Menu {
     int opened_page_index = -1;
     int selected_page_index = 0;
     int before_quickjump_page_index = -1;
-    bool in_manual_jump = false;   // set by jump_to_page_with_return, cleared on return
     page_t *selected_page = nullptr;
 
     public:
@@ -789,49 +790,75 @@ class Menu {
         }
 
         static const int NUM_QUICK_PAGE_HISTORY = 20;
-        int quick_page_history_head = 0;
+        int16_t recent_quick_pages[NUM_QUICK_PAGE_HISTORY] = {};
+        int16_t pinned_quick_pages[NUM_QUICK_PAGE_HISTORY] = {};
+        int recent_quick_page_count = 0;
+        int pinned_quick_page_count = 0;
         int quick_page_history_total = 0;
-        int quick_page_index = 0;
-        int last_quickjump_origin_index = 0;
-        struct quick_page_entry_t {
-            int16_t page_index = -1;
-            bool permanent = false;
-        };
-        quick_page_entry_t quick_pages[NUM_QUICK_PAGE_HISTORY];
-        int all_page_index = 0;
-        // add the page index to the 'visited history'; page_index-1 uses the current page
+        int quick_page_history_generation = 0;
+        int quick_page_index = -1;
+        int all_page_index = -1;
+
+        void update_quick_page_history_total() {
+            quick_page_history_total = recent_quick_page_count;
+            for (int i = 0; i < pinned_quick_page_count; i++) {
+                bool already_recent = false;
+                for (int j = 0; j < recent_quick_page_count; j++) {
+                    if (pinned_quick_pages[i] == recent_quick_pages[j]) {
+                        already_recent = true;
+                        break;
+                    }
+                }
+                if (!already_recent)
+                    quick_page_history_total++;
+            }
+        }
+
+        // Record permanent shortcuts separately from most-recently-used pages.
         void remember_opened_page(int page_index = -1, bool permanently = false) {
             if (page_index==-1)
                 page_index = selected_page_index;
-            // don't store qjump page itself..
-            if (page_index==quick_page_index) 
+            if (page_index < 0 || page_index >= (int)pages->size()) {
+                Debug_printf("QuickJump cannot remember invalid page index %i\n", page_index);
+                return;
+            }
+            if (page_index == quick_page_index)
                 return;
 
-            // don't add this item again if it already exists
-            for (int i = 0 ; i < NUM_QUICK_PAGE_HISTORY ; i++) {    
-                if (this->quick_pages[i].page_index==page_index)
+            if (permanently) {
+                for (int i = 0; i < pinned_quick_page_count; i++) {
+                    if (pinned_quick_pages[i] == page_index)
+                        return;
+                }
+                if (pinned_quick_page_count >= NUM_QUICK_PAGE_HISTORY) {
+                    Debug_printf("QuickJump pinned page list is full; cannot pin page %i\n", page_index);
                     return;
+                }
+                pinned_quick_pages[pinned_quick_page_count++] = page_index;
+                update_quick_page_history_total();
+                return;
             }
 
-            // add the page to the rolling history
-            // find the next non-permanent entry to overwrite, starting with the current head position
-            int overwrite_index = quick_page_history_head;
-            for (int i = 0 ; i < NUM_QUICK_PAGE_HISTORY ; i++) {
-                if (!this->quick_pages[overwrite_index].permanent) {
+            int existing_index = recent_quick_page_count;
+            for (int i = 0; i < recent_quick_page_count; i++) {
+                if (recent_quick_pages[i] == page_index) {
+                    existing_index = i;
                     break;
                 }
-                overwrite_index = (overwrite_index + 1) % NUM_QUICK_PAGE_HISTORY;
             }
-            this->quick_pages[overwrite_index].page_index = page_index;
-            this->quick_pages[overwrite_index].permanent = permanently;
 
-            // wrap history where necessary
-            quick_page_history_head = overwrite_index + 1;
-            if (quick_page_history_head >= NUM_QUICK_PAGE_HISTORY)
-                quick_page_history_head = 0;
+            if (existing_index == recent_quick_page_count &&
+                recent_quick_page_count < NUM_QUICK_PAGE_HISTORY)
+                recent_quick_page_count++;
 
-            if (quick_page_history_total < NUM_QUICK_PAGE_HISTORY) 
-                quick_page_history_total++;
+            int last_index = recent_quick_page_count - 1;
+            if (last_index >= NUM_QUICK_PAGE_HISTORY)
+                last_index = NUM_QUICK_PAGE_HISTORY - 1;
+            int shift_from = existing_index < last_index ? existing_index : last_index;
+            for (int i = shift_from; i > 0; i--)
+                recent_quick_pages[i] = recent_quick_pages[i - 1];
+            recent_quick_pages[0] = page_index;
+            update_quick_page_history_total();
         }
         page_t *get_page(unsigned int page_index) {
             if (page_index < 0 || page_index >= pages->size())
@@ -840,43 +867,62 @@ class Menu {
         }
 
         page_t *get_quick_page(unsigned int page_index) {
-            if (quick_pages[page_index].page_index==-1)
+            update_quick_page_history_total();
+            if (page_index >= (unsigned int)quick_page_history_total)
                 return nullptr;
-            return get_page(quick_pages[page_index].page_index);
-        }
-        void setup_quickjump();
-        // called when quickjump button is pressed:
-        // if we're already on the quickjump page, jump back to the previously open page
-        // if we're not on a quickjump page, then open the most recently quickjumped-to page
-        void quickjump_button_pressed() {
-            if (quick_page_index>=0) {
-                this->unwind_page_opened_state(this->selected_page);
-                if (in_manual_jump && before_quickjump_page_index>=0) {
-                    // return from a jump_to_page_with_return call
-                    in_manual_jump = false;
-                    int return_to = this->before_quickjump_page_index;
-                    this->before_quickjump_page_index = -1;
-                    this->open_page(return_to);
-                } else if (before_quickjump_page_index>=0 && (quick_page_index==selected_page_index || all_page_index==selected_page_index)) {
-                    // if we're already on the quickjump page, then jump back to the previous page instead
-                    this->open_page(this->before_quickjump_page_index);
-                } else {
-                    // quickjump back to the *quickjump* page that we last quickjumped from
-                    this->before_quickjump_page_index = selected_page_index;
-                    selected_page_index = opened_page_index = -1;
-                    this->open_page(this->last_quickjump_origin_index, true, true);
+
+            int stored_page_index = -1;
+            if (page_index < (unsigned int)recent_quick_page_count) {
+                stored_page_index = recent_quick_pages[page_index];
+            } else {
+                unsigned int pinned_index = page_index - recent_quick_page_count;
+                for (int i = 0; i < pinned_quick_page_count; i++) {
+                    bool already_recent = false;
+                    for (int j = 0; j < recent_quick_page_count; j++) {
+                        if (pinned_quick_pages[i] == recent_quick_pages[j]) {
+                            already_recent = true;
+                            break;
+                        }
+                    }
+                    if (!already_recent) {
+                        if (pinned_index == 0) {
+                            stored_page_index = pinned_quick_pages[i];
+                            break;
+                        }
+                        pinned_index--;
+                    }
                 }
             }
+            return stored_page_index >= 0 ? get_page(stored_page_index) : nullptr;
+        }
+        void setup_quickjump();
+        // Toggle between the current page and QuickJump history.
+        void quickjump_button_pressed() {
+            if (quick_page_index < 0)
+                return;
+
+            this->unwind_page_opened_state(this->selected_page);
+            if (selected_page_index == quick_page_index) {
+                int return_to = before_quickjump_page_index;
+                before_quickjump_page_index = -1;
+                if (return_to >= 0 && return_to < (int)pages->size())
+                    this->open_page(return_to);
+                return;
+            }
+
+            before_quickjump_page_index = selected_page_index;
+            remember_opened_page(selected_page_index);
+            quick_page_history_generation++;
+            this->open_page(quick_page_index);
         }
         void quickjump_to_page(int page_index) {
-            this->last_quickjump_origin_index = selected_page_index;
+            if (page_index < 0 || page_index >= (int)pages->size())
+                return;
             this->open_page(page_index, false);
         }
-        // Navigate to page_index; long-press-back will return to the calling page.
+        // Open a related page; the caller remains in the recent-page history.
         void jump_to_page_with_return(int page_index) {
-            if (page_index < 0) return;
-            this->before_quickjump_page_index = selected_page_index;
-            this->in_manual_jump = true;
+            if (page_index < 0 || page_index >= (int)pages->size()) return;
             this->open_page(page_index, true);
         }
 
@@ -983,6 +1029,9 @@ class Menu {
         void open_page(unsigned int page_index, bool unwind_current = true, bool unwind_target = true) {
             //Serial.printf("open_page %i\n", page_index);
             page_index = constrain(page_index, (unsigned int)0, (unsigned int)(pages->size() - 1));
+
+            if ((int)page_index == quick_page_index && selected_page_index != quick_page_index)
+                before_quickjump_page_index = selected_page_index;
 
             select_page(page_index, unwind_current);
 
@@ -1228,7 +1277,9 @@ class Menu {
             #endif
             #ifdef PIN_BUTTON_B
                 if (pushButtonB.update()) {
-                    if ( pushButtonB.released() && pushButtonB.previousDuration()<=LONGPRESS_MILLIS) {
+                    if (pushButtonB.pressed()) {
+                        back_held = false;
+                    } else if ( pushButtonB.released() && pushButtonB.previousDuration()<=LONGPRESS_MILLIS) {
                         this->pending_back_short = true;
                         pending_page_events |= REDRAW_ON_ANY_INPUT;
                     } else if ( pushButtonB.released() && pushButtonB.previousDuration()>LONGPRESS_MILLIS && !back_held ) {
