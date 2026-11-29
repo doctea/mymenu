@@ -42,6 +42,7 @@
 
 #include <LinkedList.h>
 #include "menuitems.h"
+#include "colours.h"
 
 #include "menu_messages.h"
 //#include "menuitems_pinned.h"
@@ -355,6 +356,12 @@ class Menu {
 
     PinnedPanelMenuItem *pinned_panel = nullptr;
     CircularMessageLog *messages_log = nullptr;
+
+    #if ENABLE_MENU_FLASH
+        MenuFlashQueue flash_messages;
+        int flash_content_top = 0;
+        int flash_painted_top = -1;
+    #endif
 
     int last_knob_position = -1;
     int button_count = 0;
@@ -1044,6 +1051,12 @@ class Menu {
             quick_page_history_generation++;
             this->open_page(quick_page_index);
         }
+        void quickjump_to_previous() {
+            if (before_quickjump_page_index >= 0 && before_quickjump_page_index < (int)pages->size()) {
+                this->open_page(before_quickjump_page_index);
+                before_quickjump_page_index = -1;
+            }
+        }
         void quickjump_to_page(int page_index) {
             if (page_index < 0 || page_index >= (int)pages->size())
                 return;
@@ -1266,10 +1279,20 @@ class Menu {
             this->messages_log = messages_log;
         }
 
+        bool has_messages_log() const {
+			return messages_log != nullptr;
+        }
+
+        #if ENABLE_MENU_FLASH
+            void queue_flash_message(const MenuFlashMessage &message) {
+                flash_messages.submit(message);
+            }
+        #endif
+
         // add message to the message history
-        void add_message(const char *msg) {
+        void add_message(const char *msg, int page_index = -1) {
             if (this->messages_log!=nullptr) {
-                this->messages_log->add(msg);
+                this->messages_log->add(msg, page_index);
             }
         }
 
@@ -1279,12 +1302,16 @@ class Menu {
             message_colour = colour;
         }
         // set the message to display at top of display
-        void set_last_message(const char *msg, uint16_t colour = C_WHITE) {
+        void set_last_message(
+            const char *msg,
+            uint16_t colour = C_WHITE,
+            int page_index = -1
+        ) {
             IF_MENU_PERF_PARTIAL_UPDATES(mark_message_dirty_if_changed(msg, colour);)
             strncpy(last_message, msg, MENU_MESSAGE_MAX);
             last_message[MENU_MESSAGE_MAX - 1] = '\0';
             this->set_message_colour(colour);
-            this->add_message(msg);
+            this->add_message(msg, page_index);
         }
 
         // render the last message to screen in the correct colours etc
@@ -1292,15 +1319,18 @@ class Menu {
             tft->setTextSize(tft->default_textsize);
             const int start_y = tft->getCursorY();
             const int row_h = tft->getRowHeight();
-            IF_MENU_PERF_PARTIAL_UPDATES(
+            #if MENU_PERF_PARTIAL_UPDATES
                 const int min_reserved_h = row_h + 3;
                 if (!should_redraw_message_row() && get_cached_message_row_height() > 0) {
                     const int cached_h = get_cached_message_row_height();
                     const int advance_h = (cached_h > min_reserved_h) ? cached_h : min_reserved_h;
                     tft->setCursor(0, start_y + advance_h);
+                    #if ENABLE_MENU_FLASH
+                        flash_content_top = tft->getCursorY();
+                    #endif
                     return tft->getCursorY();
                 }
-            )
+            #endif
 
             //tft.setCursor(0,0);
             // draw the last status message
@@ -1317,6 +1347,9 @@ class Menu {
             target_y += 3;
             tft->setCursor(0, target_y);  // keep spacing below status line stable
 
+            #if ENABLE_MENU_FLASH
+                flash_content_top = tft->getCursorY();
+            #endif
             IF_MENU_PERF_PARTIAL_UPDATES(set_cached_message_row_height(target_y - start_y);)
 
             return tft->getCursorY();

@@ -4,6 +4,9 @@
 
 #include "menu.h"
 #include "menuitems.h"
+#if ENABLE_MENU_FLASH
+    #include "menu_flash_renderer.h"
+#endif
 
 #include <profiling.h>
 
@@ -78,6 +81,15 @@ int Menu::display() {
 	    return 0;
     }
 
+    #if ENABLE_MENU_FLASH
+        const uint32_t flash_now = millis();
+        flash_messages.update(flash_now, menu_flash_visible_limit(tft, flash_content_top));
+        const bool flash_repaint = flash_messages.take_repaint_needed();
+        #if !MENU_PERF_PARTIAL_UPDATES
+            (void)flash_repaint;
+        #endif
+    #endif
+
     static int frames_drawn = 0;
     static int frames_in_last_second = 0;
     static uint32_t current_second = 0, last_second = 0;
@@ -126,18 +138,32 @@ int Menu::display() {
         // opened_changed is included because an item changing height (open/close) shifts all items
         // below it — those items must repaint at their new Y positions even if their content is stale.
         // pending_full_clear: overlay just closed last frame — do a full clear to erase stale pixels.
-        const bool requires_full_clear = pending_full_clear || is_takeover || mode==DISPLAY_ONE || page_changed || page_index_changed || opened_page_changed || opened_changed || recalculate_bottoms;
+        const bool normal_full_clear = pending_full_clear || is_takeover || mode==DISPLAY_ONE || page_changed || page_index_changed || opened_page_changed || opened_changed || recalculate_bottoms;
+        #if ENABLE_MENU_FLASH
+            const bool requires_full_clear = normal_full_clear || flash_repaint;
+        #else
+            const bool requires_full_clear = normal_full_clear;
+        #endif
         if (requires_full_clear) {
-            tft->clear();
+            #if ENABLE_MENU_FLASH
+                if (flash_repaint)
+                    tft->clear(true);
+                else
+                    tft->clear();
+            #else
+                tft->clear();
+            #endif
             mark_message_dirty();
             if (pinned_panel!=nullptr) {
                 pinned_panel->request_redraw();
             }
             // Clear persistent overlay state so a stale active_overlay_item is never used after
             // page/selection changes that would make the pointer meaningless.
-            this->close_overlay();
-            this->active_overlay_box_y = 0;
-            this->active_overlay_box_bottom = 0;
+            if (normal_full_clear) {
+                this->close_overlay();
+                this->active_overlay_box_y = 0;
+                this->active_overlay_box_bottom = 0;
+            }
             // Post PAGE_ENTER to all items on the incoming page
             for (auto* item : *items) {
                 item->post_event(REDRAW_ON_PAGE_ENTER);
@@ -177,7 +203,14 @@ int Menu::display() {
             tft->set_dirty_region(0, tft->height());
         }
     #else
-        tft->clear();
+        #if ENABLE_MENU_FLASH
+            if (flash_repaint)
+                tft->clear(true);
+            else
+                tft->clear();
+        #else
+            tft->clear();
+        #endif
         IF_MENU_PERF_PARTIAL_UPDATES(tft->reset_dirty_region();)
     #endif
 
@@ -666,6 +699,22 @@ int Menu::display() {
         )
     }
 
+    #if ENABLE_MENU_FLASH
+        const int flash_limit = menu_flash_visible_limit(tft, flash_content_top);
+        if (flash_messages.size() > flash_limit
+            || (flash_painted_top >= 0 && flash_painted_top != flash_content_top)) {
+            flash_messages.request_repaint();
+        }
+        if (!flash_messages.needs_repaint() && flash_messages.size() > 0) {
+            menu_flash_draw(tft, flash_messages, flash_content_top, flash_now);
+            flash_painted_top = flash_content_top;
+        } else if (flash_messages.size() == 0) {
+            flash_painted_top = -1;
+        } else if (flash_painted_top != flash_content_top) {
+            flash_painted_top = -1;
+        }
+    #endif
+
     //tft->updateScreenAsync(false);
     if (debug) { Debug_println("display()=> about to tft->updateDisplay()"); Serial_flush(); }
     if (auto_update)
@@ -744,6 +793,31 @@ void Menu::setup_quickjump() {
     menu->add(new QuickPagesMenuItem("QuickJump history"));
 }
 
+
+void message_flash(const MenuFlashMessage &message) {
+    char formatted[MAX_MESSAGE_LENGTH];
+    message.format(formatted, sizeof(formatted));
+    if (menu != nullptr) {
+        menu->set_last_message(formatted, message.colour, message.page_index);
+        if (!menu->has_messages_log())
+            message_log.add(formatted, message.page_index);
+        #if ENABLE_MENU_FLASH
+            menu->queue_flash_message(message);
+        #endif
+    } else {
+        message_log.add(formatted, message.page_index);
+    }
+}
+
+void message_flash(
+    const char *text,
+    const char *source,
+    uint16_t colour,
+    uint32_t duration_ms,
+    int page_index
+) {
+    message_flash(MenuFlashMessage(source, text, duration_ms, colour, page_index));
+}
 
 void menu_set_last_message(const char *msg, int colour) {
     menu->set_last_message(msg);

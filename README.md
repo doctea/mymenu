@@ -25,6 +25,61 @@ Also extended by the [parameters](https://github.com/doctea/parameters) library 
 
 - See [docs/render-options.md](docs/render-options.md) for the current display/render/viewer flags, trade-offs, and known pitfalls.
 
+## Flash Messages
+
+Enable temporary message boxes with the build flag `-DENABLE_MENU_FLASH=1`.
+Flash rendering is disabled by default; when disabled, the same API still
+updates the status bar and message history without allocating a flash queue.
+
+```cpp
+message_flash("In edit mode");
+message_flash("In edit mode", "Session");
+message_flash("Capture queued", "Session", GREEN, 1000, session_page_index);
+
+MenuFlashMessage message("Session", "Capture saved", 1000, GREEN, session_page_index);
+message_flash(message);
+```
+
+The convenience overload uses `text, source, colour, duration_ms, page_index`.
+Only `text` is required: `source` defaults to `"Anon"`, `colour` to `C_WHITE`,
+`duration_ms` to `DEFAULT_FLASH_MESSAGE_MS` (1000 ms), and `page_index` to `-1`.
+The `MenuFlashMessage` struct keeps its metadata constructor order:
+`source, text, duration_ms, colour, page_index`.
+
+The optional page index is stored with the message in the history for future
+navigation, but does not currently change pages. Indices
+should refer to pages whose setup is complete. `CircularMessageLog::get()`
+still returns text; `get_page_index()` retrieves the corresponding index.
+
+The default maximum is two visible boxes and eight waiting messages, adjustable
+with `MENU_FLASH_MAX_VISIBLE` and `MENU_FLASH_QUEUE_CAPACITY`. Waiting messages
+are shown in order, and their duration begins on first rendering. If the queue
+fills, the oldest visible box is replaced by the oldest waiting message to make
+room for the new request. On displays too small for a box, status and history
+remain available. Expiry occurs on the next ready display frame; applications
+that push frames separately may show a frame later than it was rendered.
+
+The source and message are copied into fixed buffers, configured with
+`MENU_FLASH_SOURCE_MAX` and `MENU_FLASH_TEXT_MAX` (including terminators;
+defaults 24 and 70). Long text is truncated or wrapped to fit. The status bar
+may show fewer characters than the history. A duration of zero updates status
+and history without showing a box.
+
+The history defaults to 50 entries; `MAX_MESSAGES_LOG` may be overridden in
+build flags. Its text buffers use 4,800 bytes at the default size, plus one
+`int` page index per entry. Use the same feature and capacity flags across all
+translation units.
+
+Call `message_flash()` from the same execution context as `Menu::display()`;
+the API is not safe for interrupts or unsynchronized cross-core calls. In
+screenless builds, follow the existing `ENABLE_SCREEN` caller guards.
+
+Run the focused host checks with Node.js and `g++`:
+
+```sh
+node test/menu_flash_host_test.js
+```
+
 ## Object Selector Controls
 
 `ObjectSelectorControl<TargetClass, DataType>` uses `NumberControl<int>` for
