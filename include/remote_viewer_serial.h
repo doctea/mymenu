@@ -12,7 +12,15 @@
 //
 // Wire protocol (host → device):
 //   '^'            (bare, no prefix) — request capability announcement
-//   '\x01' + cmd   — command byte (d/f/a/b/n/e/L/X)
+//   '\x01' + cmd   — command byte:
+//      d / f   knob left / right
+//      b / B   encoder push down / up (hold-and-turn gestures work like the panel)
+//      a / A   Back short / Back long.  The VIEWER times the press (threshold from the
+//              hello's longpress_ms) and sends exactly one of these per press, so serial
+//              lag can't turn a short press into a long one.
+//      n       Select (button_right) press
+//      e / L / X / [ / ] / ?   frame request / toggle live / stop live / page prev/next / summary
+//   Input events are dispatched in arrival order.
 
 #ifdef ENABLE_REMOTE_VIEWER
 
@@ -26,8 +34,7 @@ extern Menu *menu;
 #endif
 
 #define VIEWER_PREFIX_BYTE  ((char)0x01)
-#define VIEWER_MAX_PENDING_KNOB_STEPS    32
-#define VIEWER_MAX_PENDING_BUTTON_PRESSES 8
+#define VIEWER_INPUT_QUEUE_SIZE 48      // ordered input events awaiting dispatch
 
 #ifndef REMOTE_VIEWER_HELLO_RESEND_MS
     #define REMOTE_VIEWER_HELLO_RESEND_MS 2000
@@ -83,11 +90,45 @@ static const char *remote_viewer_build_flags() {
         ;
 }
 
+// Panel inputs from the viewer, kept in arrival order: a fast "push down, turn, turn,
+// push up" must reach the menu in that order for hold-and-turn gestures to work.
+enum _ViewerInputEvent : uint8_t {
+    VIEWER_IN_KNOB_LEFT = 0,
+    VIEWER_IN_KNOB_RIGHT,
+    VIEWER_IN_SELECT_DOWN,
+    VIEWER_IN_SELECT_UP,
+    VIEWER_IN_BACK,
+    VIEWER_IN_BACK_LONG,
+    VIEWER_IN_RIGHT,
+};
+
+struct _ViewerInputQueue {
+    uint8_t events[VIEWER_INPUT_QUEUE_SIZE];
+    uint8_t head = 0;
+    uint8_t count = 0;
+    // false (event dropped) when full; a release is never dropped for a queued press
+    bool push(_ViewerInputEvent event) {
+        if (count >= VIEWER_INPUT_QUEUE_SIZE) {
+            if (event != VIEWER_IN_SELECT_UP) return false;
+            // keep the release: overwrite the newest event so a held push can't get stuck
+            events[(head + count - 1) % VIEWER_INPUT_QUEUE_SIZE] = event;
+            return true;
+        }
+        events[(head + count) % VIEWER_INPUT_QUEUE_SIZE] = event;
+        count++;
+        return true;
+    }
+    bool pop(_ViewerInputEvent &event) {
+        if (count == 0) return false;
+        event = (_ViewerInputEvent)events[head];
+        head = (head + 1) % VIEWER_INPUT_QUEUE_SIZE;
+        count--;
+        return true;
+    }
+};
+
 struct _ViewerPendingState {
-    int32_t  knob_steps      = 0;
-    uint16_t back_presses    = 0;
-    uint16_t select_presses  = 0;
-    uint16_t right_presses   = 0;
+    _ViewerInputQueue inputs;
     bool     send_frame      = false;
     bool     toggle_live     = false;
     bool     hello_sent      = false;
@@ -105,7 +146,7 @@ static void send_viewer_hello() {
     const foundling::SerialOutputStats stats = foundling::serial_output().stats();
     hello.println("==VIEWER-HELLO==");
     hello.printf("width:%d\n",  menu->tft->width());
-    hello.printf("height:%d\n", menu->tft->height());
+    hello.printf("height:%d\n", menu->tft->full_height());   // physical: frames are full framebuffer
     hello.println("prefix:1");
     hello.printf("pixel_format:%s\n", menu->tft->viewer_pixel_format());
     hello.printf("board:%s\n", ARDUINO_BOARD);
@@ -120,7 +161,9 @@ static void send_viewer_hello() {
         (unsigned int)stats.queued_bytes, (unsigned long)stats.dropped_bytes,
         (unsigned long)stats.short_writes, (unsigned long)stats.packets_completed,
         (unsigned long)stats.packets_failed);
-    hello.print("controls:d=knob_left,f=knob_right,a=button_back,b=button_select");
+    hello.printf("longpress_ms:%u\n", (unsigned int)LONGPRESS_MILLIS);
+    hello.print("controls:d=knob_left,f=knob_right,a=button_back,A=button_back_long,"
+                "b=button_select_down,B=button_select_up");
     #ifdef PIN_BUTTON_C
     hello.print(",n=button_right");
     #endif
@@ -132,31 +175,13 @@ static void send_viewer_hello() {
 
 static void _handle_viewer_command(char cmd) {
     switch (cmd) {
-        case 'd':
-            if (_viewer_state.knob_steps > -VIEWER_MAX_PENDING_KNOB_STEPS)
-                _viewer_state.knob_steps--;
-            _viewer_state.send_frame = true;
-            break;
-        case 'f':
-            if (_viewer_state.knob_steps < VIEWER_MAX_PENDING_KNOB_STEPS)
-                _viewer_state.knob_steps++;
-            _viewer_state.send_frame = true;
-            break;
-        case 'a':
-            if (_viewer_state.back_presses < VIEWER_MAX_PENDING_BUTTON_PRESSES)
-                _viewer_state.back_presses++;
-            _viewer_state.send_frame = true;
-            break;
-        case 'b':
-            if (_viewer_state.select_presses < VIEWER_MAX_PENDING_BUTTON_PRESSES)
-                _viewer_state.select_presses++;
-            _viewer_state.send_frame = true;
-            break;
-        case 'n':
-            if (_viewer_state.right_presses < VIEWER_MAX_PENDING_BUTTON_PRESSES)
-                _viewer_state.right_presses++;
-            _viewer_state.send_frame = true;
-            break;
+        case 'd': _viewer_state.inputs.push(VIEWER_IN_KNOB_LEFT);   _viewer_state.send_frame = true; break;
+        case 'f': _viewer_state.inputs.push(VIEWER_IN_KNOB_RIGHT);  _viewer_state.send_frame = true; break;
+        case 'b': _viewer_state.inputs.push(VIEWER_IN_SELECT_DOWN); _viewer_state.send_frame = true; break;
+        case 'B': _viewer_state.inputs.push(VIEWER_IN_SELECT_UP);   _viewer_state.send_frame = true; break;
+        case 'a': _viewer_state.inputs.push(VIEWER_IN_BACK);        _viewer_state.send_frame = true; break;
+        case 'A': _viewer_state.inputs.push(VIEWER_IN_BACK_LONG);   _viewer_state.send_frame = true; break;
+        case 'n': _viewer_state.inputs.push(VIEWER_IN_RIGHT);       _viewer_state.send_frame = true; break;
         case 'e':
             _viewer_state.send_frame = true;
             break;
@@ -237,26 +262,17 @@ static void read_viewer_serial() {
 // Call once per loop() AFTER read_viewer_serial() and only when safe to call
 // menu methods (e.g. when the menu lock is free).
 static void dispatch_viewer_commands() {
-    while (_viewer_state.knob_steps < 0) {
-        menu->knob_left();
-        _viewer_state.knob_steps++;
-    }
-    while (_viewer_state.knob_steps > 0) {
-        menu->knob_right();
-        _viewer_state.knob_steps--;
-    }
-    while (_viewer_state.back_presses > 0) {
-        menu->button_back();
-        _viewer_state.back_presses--;
-    }
-    while (_viewer_state.select_presses > 0) {
-        menu->button_select();
-        menu->button_select_released();
-        _viewer_state.select_presses--;
-    }
-    while (_viewer_state.right_presses > 0) {
-        menu->button_right();
-        _viewer_state.right_presses--;
+    _ViewerInputEvent event;
+    while (_viewer_state.inputs.pop(event)) {
+        switch (event) {
+            case VIEWER_IN_KNOB_LEFT:   menu->knob_left();              break;
+            case VIEWER_IN_KNOB_RIGHT:  menu->knob_right();             break;
+            case VIEWER_IN_SELECT_DOWN: menu->button_select();          break;
+            case VIEWER_IN_SELECT_UP:   menu->button_select_released(); break;
+            case VIEWER_IN_BACK:        menu->button_back();            break;
+            case VIEWER_IN_BACK_LONG:   menu->button_back_hold();       break;
+            case VIEWER_IN_RIGHT:       menu->button_right();           break;
+        }
     }
     if (_viewer_state.toggle_live) {
         menu->send_frame_live = !menu->send_frame_live;

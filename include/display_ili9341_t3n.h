@@ -127,7 +127,7 @@ class DisplayTranslator_ILI9341_T3N : public DisplayTranslator {
     virtual int width() {
         return tft->width();
     }
-    virtual int height() {
+    virtual int full_height() override {
         return tft->height();
     }
 
@@ -215,7 +215,7 @@ class DisplayTranslator_ILI9341_T3N : public DisplayTranslator {
         }
 
         uint16_t w        = width();
-        uint16_t h        = height();
+        uint16_t h        = full_height();   // physical: whole framebuffer
         uint32_t raw_bytes = (uint32_t)w * (uint32_t)h * 2;
         uint8_t  encoding  = 0;
 

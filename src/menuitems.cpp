@@ -97,11 +97,12 @@ bool MenuItem::button_select_released() {
 bool MenuItem::button_back() {
     return false;
 }
+// Select defaults to a contextual "Go to" when the item offers one (menu_jump.h)
 bool MenuItem::button_right() {
-    return false;
+    return menu_jump_to(this->get_jump_link(true));
 }
 bool MenuItem::button_right_unopened() {
-    return false;
+    return menu_jump_to(this->get_jump_link(false));
 }
 bool MenuItem::knob_left() {
     return false;
@@ -230,38 +231,36 @@ void format_menu_line(
     const char* fmt_string
 ) {
 
+    if (out == nullptr || out_size == 0) return;
+
     // Build prefix: " label: "
     char prefix[64];
-    snprintf(prefix, sizeof(prefix), fmt_string, label);
+    snprintf(prefix, sizeof(prefix), fmt_string, label != nullptr ? label : "");
+    if (button_text == nullptr) button_text = "";
+
+    // Line is MENU_C_MAX columns wide, but never more than the caller's buffer holds.
+    // (This used to ignore out_size and always write ~MENU_C_MAX+ chars, which overran
+    // any smaller buffer.)
+    size_t width = MENU_C_MAX;
+    if (width > out_size - 1) width = out_size - 1;
 
     size_t prefix_len = strlen(prefix);
-    size_t btn_len    = strlen(button_text);
-
-    // Remaining space for the right-justified field
-    if (prefix_len >= MENU_C_MAX) {
-        // Degenerate case: no room for button text
-        strncpy(out, prefix, MENU_C_MAX);
-        out[MENU_C_MAX] = '\0';
+    if (prefix_len >= width) {
+        // no room for the button text
+        memcpy(out, prefix, width);
+        out[width] = '\0';
         return;
     }
 
-    size_t field_width = MENU_C_MAX - prefix_len;
+    // right-justify the button text in the remaining field; truncate it if it doesn't fit
+    const size_t field_width = width - prefix_len;
+    size_t btn_len = strlen(button_text);
+    if (btn_len > field_width) btn_len = field_width;
+    const size_t pad = field_width - btn_len;
 
-    // If button text is longer than field, just print it
-    size_t pad = (btn_len >= field_width)
-                ? 0
-                : (field_width - btn_len);
-
-    // Write prefix
-    strcpy(out, prefix);
-
-    // Write left padding (to right-justify)
+    memcpy(out, prefix, prefix_len);
     memset(out + prefix_len, ' ', pad);
-
-    // Write button text
-    strncpy(out + prefix_len + pad, button_text, btn_len);
-
-    // Terminate
+    memcpy(out + prefix_len + pad, button_text, btn_len);
     out[prefix_len + pad + btn_len] = '\0';
 }
 

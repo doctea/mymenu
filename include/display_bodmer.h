@@ -236,7 +236,7 @@ class DisplayTranslator_Bodmer : public DisplayTranslator {
             return tft->width();
         #endif
     }
-    virtual int height() {
+    virtual int full_height() override {
         // todo: sort this logic out properly
         #ifdef ILI9341_DRIVER
             if (SCREEN_ROTATION%2==0)
@@ -266,7 +266,7 @@ class DisplayTranslator_Bodmer : public DisplayTranslator {
             if (force)
         #endif
         #ifdef BODMER_SPRITE
-            tft->fillRect(0, 0, width(), height(), BLACK);
+            tft->fillRect(0, 0, width(), full_height(), BLACK);
         #else
             tft->fillScreen(BLACK);
         #endif
@@ -390,7 +390,7 @@ class DisplayTranslator_Bodmer : public DisplayTranslator {
         //           1 = RLE (pairs of [count:uint16][value:uint16])
         // Payload for RLE: repeated [count:2][value:2] pairs.
         uint16_t w = width();
-        uint16_t h = height();
+        uint16_t h = full_height();
         uint32_t total = (uint32_t)w * (uint32_t)h;
 
         // pointer to pixel data (16-bit words)

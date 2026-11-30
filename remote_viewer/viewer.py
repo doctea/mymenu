@@ -39,6 +39,87 @@ class FrameProtocolError(ValueError):
     pass
 
 
+class PanelInput:
+    """Turn key down/up events into the device's panel commands.
+
+    Mirrors the hardware panel so gestures behave the same from the viewer:
+      - encoder push: 'b' on press, 'B' on release (so hold-and-turn works)
+      - Back: timed HERE, then exactly one of 'a' (short) or 'A' (long) per press.
+        'A' is sent as soon as the hold passes the device's threshold, like the panel.
+        Timing on the viewer side means serial lag/jitter can't change the gesture.
+      - knob: 'd' / 'f' per press, auto-repeating while held
+      - Select (button_right): 'n' per press
+    Times are time.monotonic() seconds.
+    """
+    KNOB_REPEAT_DELAY = 0.35
+    KNOB_REPEAT_INTERVAL = 0.08
+
+    def __init__(self, longpress_ms=250):
+        self.threshold = max(0, int(longpress_ms)) / 1000.0
+        self.back_down_at = None
+        self.back_long_sent = False
+        self.select_down = False
+        self.knob_repeat_at = {}
+
+    def key_down(self, key, now):
+        if key in ('d', 'f'):
+            if key in self.knob_repeat_at:
+                return []
+            self.knob_repeat_at[key] = now + self.KNOB_REPEAT_DELAY
+            return [key]
+        if key == 'b':
+            if self.select_down:
+                return []
+            self.select_down = True
+            return ['b']
+        if key == 'a':
+            if self.back_down_at is None:
+                self.back_down_at = now
+                self.back_long_sent = False
+            return []
+        if key == 'n':
+            return ['n']
+        return []
+
+    def key_up(self, key, now):
+        if key in ('d', 'f'):
+            self.knob_repeat_at.pop(key, None)
+            return []
+        if key == 'b':
+            if not self.select_down:
+                return []
+            self.select_down = False
+            return ['B']
+        if key == 'a':
+            if self.back_down_at is None:
+                return []
+            held = now - self.back_down_at
+            self.back_down_at = None
+            if self.back_long_sent:
+                return []
+            return ['A' if held > self.threshold else 'a']
+        return []
+
+    def poll(self, now):
+        commands = []
+        if (self.back_down_at is not None and not self.back_long_sent
+                and now - self.back_down_at > self.threshold):
+            self.back_long_sent = True
+            commands.append('A')
+        for key in sorted(self.knob_repeat_at):
+            if now >= self.knob_repeat_at[key]:
+                commands.append(key)
+                self.knob_repeat_at[key] = now + self.KNOB_REPEAT_INTERVAL
+        return commands
+
+    def release_all(self, now):
+        """Window lost focus: release the push so the device never keeps it stuck held.
+        A Back that was still down is abandoned (no action), and knob repeats stop."""
+        self.back_down_at = None
+        self.knob_repeat_at.clear()
+        return self.key_up('b', now)
+
+
 class ReplayTransport:
     def __init__(self, source):
         self.source = source
@@ -184,6 +265,7 @@ def parse_capabilities(body):
     caps['prefix'] = int(caps.get('prefix', 1))
     caps['page_index'] = int(caps.get('page_index', -1))
     caps['pages'] = int(caps.get('pages', 0))
+    caps['longpress_ms'] = int(caps.get('longpress_ms', 250))
     caps['pixel_format'] = caps.get('pixel_format', 'RGB565')
     return caps
 
@@ -412,7 +494,134 @@ def run_headless(ser, pixel_format, args):
         raise IOError("Observation received no valid frames")
 
 
-def run_viewer(ser, args):
+def frame_to_surface(pygame, frame, scale):
+    """BGR numpy frame (h, w, 3) -> pygame surface, nearest-neighbour scaled."""
+    rgb = np.ascontiguousarray(frame[:, :, ::-1].swapaxes(0, 1))
+    surface = pygame.surfarray.make_surface(rgb)
+    if scale != 1:
+        surface = pygame.transform.scale(surface, (frame.shape[1] * scale, frame.shape[0] * scale))
+    return surface
+
+
+def run_interactive(ser, caps, args, pygame=None):
+    """Live window with panel input.  Uses pygame (not cv2.waitKey) because holding
+    gestures need key-down AND key-up events, for the focused window only."""
+    if pygame is None:
+        import pygame   # only the interactive window needs it
+    prefix = caps['prefix']
+    controls = caps['controls']
+    dev_w, dev_h = caps['width'], caps['height']
+    pixel_format = caps['pixel_format']
+    panel = PanelInput(caps.get('longpress_ms', 250))
+    has_right = 'n' in controls
+
+    # physical-panel keys (by key code, so shift doesn't matter and key-up is seen)
+    panel_keys = {
+        pygame.K_d: 'd', pygame.K_LEFT: 'd',
+        pygame.K_f: 'f', pygame.K_RIGHT: 'f',
+        pygame.K_b: 'b', pygame.K_RETURN: 'b',
+        pygame.K_a: 'a', pygame.K_BACKSPACE: 'a',
+    }
+    if has_right:
+        panel_keys[pygame.K_n] = 'n'
+
+    print("Keys: d/f or Left/Right = turn, b or Enter = push (hold+turn works), "
+          "a or Backspace = back (hold = QuickJump)"
+          + (", n = select" if has_right else "")
+          + "\n      s=save  [ ]=prev/next page  ?=summary  e=frame  L=live  c=clipboard  z=zoom  q=quit")
+
+    pygame.init()
+    pygame.key.set_repeat()     # no auto-repeat: one key-down per physical press
+    scale = 1
+    screen = pygame.display.set_mode((dev_w * scale, dev_h * scale))
+    title = f"Remote Viewer {args.port} {dev_w}×{dev_h}"
+    pygame.display.set_caption(title)
+    frame = None
+    frames_shown = 0
+    shown_held = None
+
+    def send_panel(commands):
+        for command in commands:
+            send_cmd(ser, prefix, command)
+        if commands:
+            send_cmd(ser, prefix, 'e')  # request a frame after navigation
+
+    def show(current):
+        nonlocal screen
+        size = (current.shape[1] * scale, current.shape[0] * scale)
+        if screen.get_size() != size:
+            screen = pygame.display.set_mode(size)
+        screen.blit(frame_to_surface(pygame, current, scale), (0, 0))
+        pygame.display.flip()
+
+    stop_at = time.monotonic() + args.duration_seconds if args.duration_seconds is not None else None
+    running = True
+    try:
+        while running:
+            now = time.monotonic()
+            if stop_at is not None and now >= stop_at:
+                break
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    running = False
+                elif event.type == getattr(pygame, 'WINDOWFOCUSLOST', -1):
+                    send_panel(panel.release_all(now))
+                elif event.type == pygame.KEYDOWN and event.key in panel_keys:
+                    send_panel(panel.key_down(panel_keys[event.key], now))
+                elif event.type == pygame.KEYUP and event.key in panel_keys:
+                    send_panel(panel.key_up(panel_keys[event.key], now))
+                elif event.type == pygame.KEYDOWN:
+                    char = event.unicode
+                    if char == 'q':
+                        running = False
+                    elif char == 's' and frame is not None:
+                        fname = f"screenshot_{int(time.time())}.png"
+                        cv2.imwrite(fname, frame)
+                        print("Saved", fname)
+                    elif char in ('[', ']', '?', 'e', 'L'):
+                        send_cmd(ser, prefix, char)
+                    elif char == 'c' and frame is not None:
+                        print("Sending current frame to clipboard")
+                        send_to_clipboard(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+                    elif char == 'z':
+                        scale = 1 if scale == 2 else 2
+                        print("Double-size display:", "ON" if scale == 2 else "OFF")
+                        if frame is not None:
+                            show(frame)
+            send_panel(panel.poll(now))
+
+            if shown_held != panel.select_down:
+                shown_held = panel.select_down
+                pygame.display.set_caption(title + ("  [push held]" if shown_held else ""))
+
+            if not ser.in_waiting:
+                pygame.time.wait(1)
+                continue
+            try:
+                read_deadline = time.monotonic() + 2.0
+                if stop_at is not None:
+                    read_deadline = min(read_deadline, stop_at)
+                frame = read_frame_packet(ser, pixel_format, read_deadline)
+                frames_shown += 1
+                show(frame)
+            except FrameProtocolError as error:
+                print("Rejected frame:", error)
+            except TimeoutError as error:
+                print("Viewer read timeout:", error)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        # never leave the device with the push held
+        try:
+            send_panel(panel.release_all(time.monotonic()))
+        except (serial.SerialException, OSError):
+            pass
+        print(f"Viewing complete: frames={frames_shown}, rejected={ser.rejected_frames}, "
+              f"skipped_bytes={ser.skipped_bytes}")
+        pygame.quit()
+
+
+def run_viewer(ser, args, pygame_module=None):
     print("Requesting device capabilities...")
     caps = read_capabilities_block(ser) if args.replay else discover_capabilities(ser)
     prefix        = caps['prefix']
@@ -436,22 +645,17 @@ def run_viewer(ser, args):
         run_headless(ser, pixel_format, args)
         return
 
+    if not args.auto_sweep_pages:
+        run_interactive(ser, caps, args, pygame_module)
+        return
+
+    # Auto page sweep (cv2 window; no panel input needed).
     # Live mode is started automatically by the device on '^' receipt.
     win_name = "Remote Viewer"
     cv2.namedWindow(win_name, cv2.WINDOW_NORMAL)
     cv2.setWindowTitle(win_name, f"Remote Viewer {args.port} {dev_w}\u00d7{dev_h}")
     double_size = False
     frame = None
-
-    # human-readable key hints based on discovered controls
-    action_to_key = {v: k for k, v in controls.items()}
-    hints = (
-        f"'s'=save  '{action_to_key.get('knob_left','d')}'=left  '{action_to_key.get('knob_right','f')}'=right  "
-        f"'{action_to_key.get('button_back','a')}'=back  '{action_to_key.get('button_select','b')}'=select  "
-        + (f"'{action_to_key.get('button_right','n')}'=right-btn  " if 'button_right' in action_to_key else "")
-        + "'['=prev-page  ']'=next-page  '?'=summary  'e'=frame  'L'=live  'c'=clipboard  'z'=zoom  'q'=quit"
-    )
-    print(hints)
 
     benchmark_frames = 0
     benchmark_started = None
@@ -536,72 +740,6 @@ def run_viewer(ser, args):
         write_sweep_report(report_path, run_info, page_entries)
         cv2.destroyAllWindows()
         return
-
-    stop_at = time.monotonic() + args.duration_seconds if args.duration_seconds is not None else None
-    try:
-        while True:
-            if stop_at is not None and time.monotonic() >= stop_at:
-                break
-            key = cv2.waitKey(1) & 0xFF
-            if key == ord('s'):
-                if frame is not None:
-                    ts = int(time.time())
-                    fname = f"screenshot_{ts}.png"
-                    cv2.imwrite(fname, frame)
-                    print("Saved", fname)
-            elif key in [ord('d'), ord('f'), ord('a'), ord('b'), ord('e')]:
-                print("Sending command for key", chr(key))
-                send_cmd(ser, prefix, chr(key))
-                if key != ord('e'):
-                    send_cmd(ser, prefix, 'e')  # request frame after nav
-            elif key == ord('n') and 'n' in controls:
-                print("Sending button_right")
-                send_cmd(ser, prefix, 'n')
-                send_cmd(ser, prefix, 'e')
-            elif key == ord('['):
-                print("Sending previous page")
-                send_cmd(ser, prefix, '[')
-            elif key == ord(']'):
-                print("Sending next page")
-                send_cmd(ser, prefix, ']')
-            elif key == ord('?'):
-                print("Requesting summary block")
-                send_cmd(ser, prefix, '?')
-            elif key == ord('c'):
-                if frame is not None:
-                    print("Sending current frame to clipboard")
-                    send_to_clipboard(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
-            elif key == ord('z'):
-                double_size = not double_size
-                print("Double-size display:", "ON" if double_size else "OFF")
-            elif key == ord('L'):
-                print("Toggling live mode")
-                send_cmd(ser, prefix, 'L')
-            elif key == ord('q'):
-                break
-
-            if not ser.in_waiting:
-                continue
-
-            try:
-                read_deadline = time.monotonic() + 2.0
-                if stop_at is not None:
-                    read_deadline = min(read_deadline, stop_at)
-                frame = read_frame_packet(ser, pixel_format, read_deadline)
-                handle_frame(frame)
-            except FrameProtocolError as error:
-                print("Rejected frame:", error)
-                continue
-            except TimeoutError as error:
-                print("Viewer read timeout:", error)
-                continue
-
-    except KeyboardInterrupt:
-        pass
-    finally:
-        print(f"Viewing complete: frames={benchmark_frames}, rejected={ser.rejected_frames}, "
-              f"skipped_bytes={ser.skipped_bytes}")
-        cv2.destroyAllWindows()
 
 
 def main(port, args):

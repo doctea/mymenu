@@ -5,3 +5,4 @@ pyqoi-lib==0.1.0
 pyserial==3.5
 pywin32==311
 qoi==0.7.2
+pygame==2.6.1

@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { removeTree } = require('./host_test_util');
 
 const include = path.resolve(__dirname, '..', 'include');
 function read(name) {
@@ -28,6 +29,10 @@ const source = `
 #include <vector>
 #define F(value) value
 #define Serial_flush() ((void)0)
+#define Serial_printf(...) ((void)0)
+#define Serial_println(...) ((void)0)
+#define Debug_printf(...) ((void)0)
+#define Debug_println(...) ((void)0)
 #define constrain(value, minimum, maximum) ((value) < (minimum) ? (minimum) : ((value) > (maximum) ? (maximum) : (value)))
 #define MENU_PERF_PARTIAL_UPDATES 1
 #define IF_MENU_PERF_PARTIAL_UPDATES(...) __VA_ARGS__
@@ -281,5 +286,5 @@ try {
         process.exitCode = result.status || (result.signal ? 1 : 0);
     }
 } finally {
-    fs.rmSync(temporary, { recursive: true, force: true });
+    removeTree(temporary);
 }

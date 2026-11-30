@@ -47,6 +47,12 @@ class ToggleControl : public MenuItem {
             return tft->getCursorY();
         }
 
+        #if ENABLE_MENU_CONTEXT_HELP
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+                menu_help_describe_inline(ctx, help, this->get_label(), HELP_VERB_TOGGLE);   // action_opened() toggles, never opens
+            }
+        #endif
+
         virtual bool action_opened() override {
             //if (this->debug) Serial.printf(F("ObjectToggleControl#action_opened on %s\n"), this->label);
             //bool value = !(this->target_object->*getter)();

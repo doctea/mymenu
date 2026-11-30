@@ -57,6 +57,38 @@ class FakeSerial:
         self.closed = True
 
 
+class FakePygame:
+    """Just enough of pygame for run_interactive(): scripted event batches, recorded surfaces."""
+    QUIT, KEYDOWN, KEYUP, WINDOWFOCUSLOST = 1, 2, 3, 4
+    K_d, K_f, K_b, K_a, K_n, K_q = 100, 102, 98, 97, 110, 113
+    K_LEFT, K_RIGHT, K_RETURN, K_BACKSPACE = 1001, 1002, 13, 8
+
+    def __init__(self):
+        self.script = []
+        self.surfaces = []
+        self.initialised = self.quit_called = False
+        fake = self
+
+        class Screen:
+            def __init__(self, size): self.size = size
+            def get_size(self): return self.size
+            def blit(self, surface, position): pass
+
+        self.display = SimpleNamespace(
+            set_mode=lambda size: Screen(size), set_caption=lambda title: None, flip=lambda: None)
+        self.key = SimpleNamespace(set_repeat=lambda *a: None)
+        self.time = SimpleNamespace(wait=lambda ms: None)
+        self.event = SimpleNamespace(get=lambda: fake.script.pop(0) if fake.script else [fake.key_event('QUIT')])
+        self.surfarray = SimpleNamespace(make_surface=lambda array: fake.surfaces.append(array.copy()) or array)
+        self.transform = SimpleNamespace(scale=lambda surface, size: surface)
+
+    def init(self): self.initialised = True
+    def quit(self): self.quit_called = True
+
+    def key_event(self, kind, key=None, unicode=''):
+        return SimpleNamespace(type=getattr(self, kind), key=getattr(self, key) if key else None, unicode=unicode)
+
+
 class ViewerTests(unittest.TestCase):
     def setUp(self):
         self.output = io.StringIO()
@@ -191,21 +223,54 @@ class ViewerTests(unittest.TestCase):
         self.assertTrue(transport.closed)
         self.assertEqual(transport.writes, [b'\x01X'])
 
-    def test_interactive_viewer_still_opens_renders_and_quits(self):
-        stream = viewer.ViewerStream(FakeSerial(HELLO + packet()))
+    def test_interactive_viewer_opens_renders_sends_panel_gestures_and_quits(self):
+        transport = FakeSerial(HELLO + packet())
+        stream = viewer.ViewerStream(transport)
         args = SimpleNamespace(port='COM_TEST', replay=None, headless=False,
                                auto_sweep_pages=False, screenshot_dir='screenshots',
                                page_dwell_ms=2500, duration_seconds=None)
-        with patch.object(viewer.cv2, 'waitKey', side_effect=[-1, ord('q')]), \
-                patch.multiple(viewer.cv2, namedWindow=DEFAULT, setWindowTitle=DEFAULT,
-                               resizeWindow=DEFAULT, imshow=DEFAULT,
-                               destroyAllWindows=DEFAULT) as windows:
-            viewer.run_viewer(stream, args)
-        windows['namedWindow'].assert_called_once()
-        windows['destroyAllWindows'].assert_called_once()
-        displayed = windows['imshow'].call_args.args[1]
-        np.testing.assert_array_equal(displayed, [[[0, 0, 255], [0, 255, 0]]])
+        fake = FakePygame()
+        fake.script = [
+            [],                                                     # frame arrives
+            [fake.key_event('KEYDOWN', 'K_b')],                     # push down...
+            [fake.key_event('KEYDOWN', 'K_f')],                     # ...turn while held...
+            [fake.key_event('KEYUP', 'K_f'), fake.key_event('KEYUP', 'K_b')],   # ...release
+            [fake.key_event('KEYDOWN', 'K_q', 'q')],
+        ]
+        viewer.run_viewer(stream, args, pygame_module=fake)
+        self.assertTrue(fake.initialised and fake.quit_called)
+        np.testing.assert_array_equal(fake.surfaces[-1].swapaxes(0, 1), [[[255, 0, 0], [0, 255, 0]]])
+        panel_commands = [w[1:2].decode() for w in transport.writes if w[:1] == b'\x01' and w[1:2] in b'bBfda']
+        self.assertEqual(panel_commands, ['b', 'f', 'B'])
         self.assertIn('Viewing complete: frames=1, rejected=0', self.output.getvalue())
+
+    def test_panel_input_back_short_long_and_stall(self):
+        panel = viewer.PanelInput(longpress_ms=250)
+        self.assertEqual(panel.key_down('a', 0.0), [])
+        self.assertEqual(panel.poll(0.2), [])
+        self.assertEqual(panel.key_up('a', 0.24), ['a'])               # short press
+        panel.key_down('a', 1.0)
+        self.assertEqual(panel.poll(1.3), ['A'])                       # long fires while held
+        self.assertEqual(panel.poll(1.5), [])                          # ...exactly once
+        self.assertEqual(panel.key_up('a', 2.0), [])                   # and release does nothing
+        panel.key_down('a', 3.0)
+        self.assertEqual(panel.key_up('a', 3.4), ['A'])                # held long but never polled
+        self.assertEqual(panel.key_down('a', 4.0) + panel.key_down('a', 4.1), [])   # key repeat ignored
+        self.assertEqual(panel.key_up('a', 4.2), ['a'])
+
+    def test_panel_input_push_hold_knob_repeat_and_focus_loss(self):
+        panel = viewer.PanelInput()
+        self.assertEqual(panel.key_down('b', 0.0), ['b'])
+        self.assertEqual(panel.key_down('b', 0.1), [])                 # no duplicate press
+        self.assertEqual(panel.key_down('f', 0.2), ['f'])
+        self.assertEqual(panel.poll(0.3), [])
+        self.assertEqual(panel.poll(0.2 + panel.KNOB_REPEAT_DELAY), ['f'])   # held knob repeats
+        self.assertEqual(panel.key_up('f', 0.7), [])
+        self.assertEqual(panel.poll(5.0), [])
+        panel.key_down('a', 6.0)
+        self.assertEqual(panel.release_all(6.1), ['B'])                # push released, Back abandoned
+        self.assertEqual(panel.key_up('a', 6.2), [])
+        self.assertEqual(panel.key_up('b', 6.3), [])
 
     def test_page_sweep_still_saves_a_frame_and_report(self):
         stream = viewer.ViewerStream(FakeSerial(HELLO + packet()))

@@ -15,6 +15,8 @@
 //#include "menu.h"
 #include "display_abstract.h"
 #include "colours.h"
+#include "menu_context_help.h"
+#include "menu_jump.h"
 
 #define MAX_LABEL_LENGTH 40
 
@@ -359,6 +361,45 @@ class MenuItem {
         virtual void set_overlay_display(bool opened, Coord pos) {
             // default no-op
         }
+
+        // Page that Select should "Go to" (see menu_jump.h).  `opened` picks between the
+        // highlighted candidate (true) and the current value (false).  Default: none.
+        virtual MenuJumpLink get_jump_link(bool opened) {
+            return MenuJumpLink();
+        }
+
+        #if ENABLE_MENU_CONTEXT_HELP
+            // Optional app-level help callback (4 bytes per item).  Runs after describe_help().
+            MenuHelpFn help_callback = nullptr;
+            MenuItem *set_help(MenuHelpFn callback) {
+                this->help_callback = callback;
+                return this;
+            }
+            // Describe what the physical inputs do for this item.  Menu has already filled
+            // navigation defaults; override to refine.  See menu_context_help.h for the contract.
+            // Base: name = label.  When OPENED, generic edit defaults (Turn Adjust; Push Done if
+            // go_back_on_select) -- subclasses with different behaviour should override.
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) {
+                help.set_name(this->get_label());
+                if (ctx.item_state == HELP_ITEM_OPENED) {
+                    help.set(HELP_TURN, HELP_VERB_ADJUST);
+                    if (this->flags.go_back_on_select)
+                        help.set(HELP_PUSH, HELP_VERB_DONE);
+                    else
+                        help.hide(HELP_PUSH);
+                }
+            }
+            // describe_help() followed by the app callback, if any.  Containers call this on children.
+            void describe_help_with_callback(const MenuHelpContext &ctx, MenuHelpBuilder &help) {
+                this->describe_help(ctx, help);
+                // Select falls through to a contextual jump when the item offers one
+                // (ignored when a parent has locked Select for its own use)
+                if (ctx.item_state != HELP_ITEM_NONE && this->get_jump_link(ctx.item_state == HELP_ITEM_OPENED).valid())
+                    help.set(HELP_SELECT, HELP_VERB_GOTO);
+                if (this->help_callback != nullptr)
+                    this->help_callback(this, ctx, help);
+            }
+        #endif
 
 };
 

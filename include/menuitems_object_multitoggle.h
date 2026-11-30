@@ -35,6 +35,10 @@ class MultiToggleItemBase {
         }
         virtual bool do_getter() = 0;
         virtual void do_setter(bool value) = 0;
+        // page of the thing this option toggles, for Select's "Go to" (see menu_jump.h)
+        virtual page_t *get_jump_page() {
+            return nullptr;
+        }
         inline virtual uint16_t get_colour() {
             return do_getter() ? 
                 invert_colours ? RED : GREEN 
@@ -276,6 +280,40 @@ class ObjectMultiToggleControl : public MenuItem {
             this->held = false;
             return false;
         }
+
+        // only while opened, for the focused option (not the 'all' option)
+        virtual MenuJumpLink get_jump_link(bool opened) override {
+            if (!opened)
+                return MenuJumpLink();
+            const int option_index = this->all_option ? this->currently_selected - 1 : this->currently_selected;
+            if (option_index < 0 || option_index >= (int)this->items.size())
+                return MenuJumpLink();
+            return MenuJumpLink(this->items.get(option_index)->get_jump_page());
+        }
+
+        #if ENABLE_MENU_CONTEXT_HELP
+            // Options are internal (not MenuItem children), so name the focused option here.
+            // Push toggles it; keep holding and turn to paint the same state onto each option.
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+                help.set_name(this->get_label());
+                if (ctx.item_state != HELP_ITEM_OPENED) return;    // SELECTED: Menu default (Push Open)
+                const bool on_all = this->all_option && this->currently_selected == 0;
+                const int option_index = this->all_option ? this->currently_selected - 1 : this->currently_selected;
+                if (on_all) {
+                    help.set_name("All");
+                } else if (option_index >= 0 && option_index < (int)this->items.size()) {
+                    help.set_name(this->items.get(option_index)->get_label());
+                }
+                help.set(HELP_PUSH, HELP_VERB_TOGGLE);
+                if (this->held && !on_all) {
+                    help.set_context("Painting");
+                    help.set(HELP_TURN, HELP_VERB_PAINT);
+                } else {
+                    help.set(HELP_TURN, HELP_VERB_SELECT);
+                    if (!on_all) help.set_context("hold+turn paints");
+                }
+            }
+        #endif
         virtual bool switch_all(bool on = true) {
             //all_status = !all_status;
             all_status = on;

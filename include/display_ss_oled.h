@@ -223,7 +223,7 @@ class DisplayTranslator_SS_OLED : public DisplayTranslator {
     virtual int width() override {
         return 128; //tft->width();
     }
-    virtual int height() override {
+    virtual int full_height() override {
         return 7; //tft->height(); // 64?
     }
 

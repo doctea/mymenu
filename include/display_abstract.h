@@ -111,7 +111,26 @@ class DisplayTranslator {
 
 
     virtual int width() { return 128; };
-    virtual int height() { return 64; };
+
+    // Physical (framebuffer) height.  Backends implement this; it is pure virtual so a
+    // backend still overriding the old virtual height() fails to compile instead of
+    // silently ignoring the bottom inset.
+    // Use full_height() ONLY for whole-framebuffer work (frame export, DMA, viewer hello).
+    virtual int full_height() = 0;
+
+    // Usable content height = physical height minus any reserved bottom strip (e.g. the
+    // context-help footer).  Menu items and layout code should keep using height().
+    // Deliberately non-virtual: the inset must apply to every backend.
+    int height() { return this->full_height() - this->bottom_inset; }
+
+    // Reserve `pixels` at the bottom of the screen that menu content must not draw into.
+    // Default 0 => height() == full_height(), so behaviour is unchanged unless a feature sets it.
+    // Prefer Menu::set_bottom_inset(), which also invalidates layout caches.
+    void set_bottom_inset(int pixels) { this->bottom_inset = pixels > 0 ? pixels : 0; }
+    int get_bottom_inset() const { return this->bottom_inset; }
+    protected:
+    int bottom_inset = 0;
+    public:
 
     virtual int getSingleRowHeight() {
         return 1;

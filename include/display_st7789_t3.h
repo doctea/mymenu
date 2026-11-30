@@ -109,7 +109,7 @@ class DisplayTranslator_STeensy : public DisplayTranslator {
     virtual int width() {
         return tft->width();
     }
-    virtual int height() {
+    virtual int full_height() override {
         return tft->height();
     }
 

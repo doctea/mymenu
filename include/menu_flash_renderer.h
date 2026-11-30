@@ -25,42 +25,55 @@
 		const char *text,
 		int width,
 		int max_lines,
-		char lines[2][MENU_FLASH_TEXT_MAX]
+		char lines[4][MENU_FLASH_TEXT_MAX]
 	) {
-		lines[0][0] = '\0';
-		lines[1][0] = '\0';
+		for (int line = 0; line < 4; ++line)
+			lines[line][0] = '\0';
 		if (width < 1 || max_lines < 1)
 			return text[0] != '\0';
 		if (width >= MENU_FLASH_TEXT_MAX)
 			width = MENU_FLASH_TEXT_MAX - 1;
+		if (max_lines > 4)
+			max_lines = 4;
+
 		const char *remaining = text;
+		while (*remaining == ' ')
+			++remaining;
 		for (int line = 0; line < max_lines && *remaining != '\0'; ++line) {
 			while (*remaining == ' ')
 				++remaining;
 			int length = 0;
-			int last_space = -1;
-			while (length < width && remaining[length] != '\0') {
-				if (remaining[length] == ' ')
-					last_space = length;
+			while (length < width && remaining[length] != '\0')
 				++length;
+
+			int copy_length = length;
+			if (remaining[length] != '\0') {
+				int last_space = -1;
+				for (int index = 0; index < length; ++index) {
+					if (remaining[index] == ' ')
+						last_space = index;
+				}
+				if (last_space > 0)
+					copy_length = last_space;
 			}
-			if (remaining[length] != '\0' && last_space > 0)
-				length = last_space;
-			for (int index = 0; index < length; ++index) {
+
+			for (int index = 0; index < copy_length; ++index) {
 				const unsigned char character = (unsigned char)remaining[index];
 				lines[line][index] = character < 32 || character == 127 ? ' ' : remaining[index];
 			}
-			lines[line][length] = '\0';
-			remaining += length;
+			lines[line][copy_length] = '\0';
+			remaining += copy_length;
 			while (*remaining == ' ')
 				++remaining;
+
 			if (line == max_lines - 1 && *remaining != '\0') {
-				if (length > 0)
-					lines[line][length - 1] = '.';
-				if (length > 1)
-					lines[line][length - 2] = '.';
-				if (length > 2)
-					lines[line][length - 3] = '.';
+				const int len = (int)strlen(lines[line]);
+				if (len > 0)
+					lines[line][len - 1] = '.';
+				if (len > 1)
+					lines[line][len - 2] = '.';
+				if (len > 2)
+					lines[line][len - 3] = '.';
 				return true;
 			}
 		}
@@ -73,8 +86,8 @@
 		int top,
 		uint32_t now
 	) {
-		const int count = queue.size();
-		if (count == 0)
+		const int slot_count = queue.slot_limit();
+		if (slot_count == 0)
 			return;
 		if (top < 0)
 			top = 0;
@@ -85,14 +98,17 @@
 		display->setTextWrap(false);
 		const int width = display->width() - 8;
 		const int available = display->height() - top - 4;
-		int box_height = (available - (count - 1) * 4) / count;
+		int box_height = (available - (slot_count - 1) * 4) / slot_count;
 		if (box_height > 96)
 			box_height = 96;
-		const int total_height = box_height * count + (count - 1) * 4;
-		const int start_y = top + (available - total_height) / 2;
-		for (int index = 0; index < count; ++index) {
-			const MenuFlashMessage &message = queue.get(index).message;
-			const int box_y = start_y + index * (box_height + 4);
+		const int total_height = box_height * slot_count + (slot_count - 1) * 4;
+		const int start_y = top;
+		for (int slot = 0; slot < slot_count; ++slot) {
+			const MenuFlashEntry *entry = queue.get_slot(slot);
+			if (entry == nullptr)
+				continue;
+			const MenuFlashMessage &message = entry->message;
+			const int box_y = start_y + slot * (box_height + 4);
 			display->setTextSize(0);
 			const int heading_height = display->getRowHeight() + 4;
 			const int brightness = ((message.colour >> 11) & 31) * 299
@@ -102,30 +118,47 @@
 			display->fillRect(4, box_y, width, box_height, BLACK);
 			display->drawRect(4, box_y, width, box_height, message.colour);
 			display->fillRect(5, box_y + 1, width - 2, heading_height, message.colour);
-			char heading[2][MENU_FLASH_TEXT_MAX];
+			char heading[4][MENU_FLASH_TEXT_MAX];
 			int heading_width = (width - 10) / display->currentCharacterWidth();
 			menu_flash_split_text(message.source, heading_width, 1, heading);
 			display->setTextColor(heading_text, message.colour);
 			display->setCursor(9, box_y + 3);
 			display->print(heading[0]);
 
-			char lines[2][MENU_FLASH_TEXT_MAX];
+			char lines[4][MENU_FLASH_TEXT_MAX];
 			int line_height = 0;
 			int line_count = 0;
+			int used_lines = 1;
+			bool fits = false;
 			for (int size = 2; size >= 0; --size) {
 				display->setTextSize(size);
 				line_height = display->getRowHeight();
 				line_count = (box_height - heading_height - 6) / line_height;
-				if (line_count > 2)
-					line_count = 2;
-				const int char_width = display->currentCharacterWidth();
-				if (char_width <= 0 || line_count <= 0)
+				if (line_count > 4)
+					line_count = 4;
+				if (line_count < 1)
 					continue;
-				if (!menu_flash_split_text(message.text, (width - 10) / char_width, line_count, lines) || size == 0)
+				const int char_width = display->currentCharacterWidth();
+				if (char_width <= 0)
+					continue;
+				const bool overflow = menu_flash_split_text(message.text, (width - 10) / char_width, line_count, lines);
+				used_lines = 0;
+				for (int line = 0; line < line_count; ++line) {
+					if (lines[line][0] != '\0')
+						used_lines++;
+				}
+				if (used_lines < 1)
+					used_lines = 1;
+				if (!overflow) {
+					fits = true;
+					break;
+				}
+				if (size == 0)
 					break;
 			}
+			if (!fits && used_lines < 1)
+				used_lines = 1;
 			display->setTextColor(C_WHITE, BLACK);
-			const int used_lines = lines[1][0] != '\0' ? 2 : 1;
 			const int body_top = box_y + heading_height + 2;
 			const int body_height = box_height - heading_height - 4;
 			int text_y = body_top + (body_height - used_lines * line_height) / 2;
@@ -135,7 +168,7 @@
 				display->print(lines[line]);
 				text_y += line_height;
 			}
-			queue.mark_shown(index, now);
+			queue.mark_shown_slot(slot, now);
 		}
 		display->setTextSize(old_size < 0 ? 0 : old_size);
 		display->setTextColor(C_WHITE, BLACK);

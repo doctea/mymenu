@@ -57,6 +57,12 @@ class ActionItem : public MenuItem {
         return tft->getCursorY() + 1;
     }
 
+    #if ENABLE_MENU_CONTEXT_HELP
+        virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+            menu_help_describe_inline(ctx, help, this->get_label(), HELP_VERB_RUN);      // action_opened() fires, never opens
+        }
+    #endif
+
     virtual bool action_opened() override {
         //Debug_println(F("ActionItem#action_opened"));
         this->on_open();
@@ -156,6 +162,12 @@ class ActionFeedbackItem : public MenuItem {
         return y;
     }
 
+    #if ENABLE_MENU_CONTEXT_HELP
+        virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+            menu_help_describe_inline(ctx, help, this->get_label(), HELP_VERB_RUN);      // action_opened() fires, never opens
+        }
+    #endif
+
     virtual bool action_opened() override {
         //Serial.println(F("ObjectActionItem#action_opened"));
         //this->on_open();
@@ -213,6 +225,12 @@ class ActionConfirmItem : public ActionItem {
 
         return tft->getCursorY();
     }
+
+    #if ENABLE_MENU_CONTEXT_HELP
+        virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+            menu_help_describe_confirm(ctx, help, this->get_label());                    // opens "sure?"; next push fires
+        }
+    #endif
 
     virtual bool action_opened() override {
         //Debug_println(F("ActionConfirmItem#action_opened"));

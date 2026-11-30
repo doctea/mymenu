@@ -82,6 +82,7 @@ void message_flash(
         MenuFlashMessage message;
         uint32_t shown_at = 0;
         bool shown = false;
+        int slot = -1;
     };
 
     class MenuFlashQueue {
@@ -92,16 +93,40 @@ void message_flash(
         int visible_limit = MENU_FLASH_MAX_VISIBLE;
         bool repaint_needed = false;
 
-        void remove_visible(int index) {
+        int remove_visible(int index) {
+            const int removed_slot = visible[index].slot;
             for (int next = index + 1; next < visible_count; ++next)
                 visible[next - 1] = visible[next];
             --visible_count;
             repaint_needed = true;
+            return removed_slot;
         }
 
-        void promote() {
+        int first_free_slot() const {
+            for (int slot = 0; slot < visible_limit; ++slot) {
+                bool occupied = false;
+                for (int index = 0; index < visible_count; ++index) {
+                    if (visible[index].slot == slot) {
+                        occupied = true;
+                        break;
+                    }
+                }
+                if (!occupied)
+                    return slot;
+            }
+            return -1;
+        }
+
+        void promote(int preferred_slot = -1) {
             while (visible_count < visible_limit && pending_count > 0) {
-                visible[visible_count++] = pending[0];
+                int slot = preferred_slot >= 0 ? preferred_slot : first_free_slot();
+                preferred_slot = -1;
+                if (slot < 0)
+                    break;
+                visible[visible_count] = pending[0];
+                visible[visible_count].slot = slot;
+                visible[visible_count].shown = false;
+                ++visible_count;
                 for (int index = 1; index < pending_count; ++index)
                     pending[index - 1] = pending[index];
                 --pending_count;
@@ -116,13 +141,16 @@ void message_flash(
             MenuFlashEntry entry;
             entry.message = message;
             if (visible_count < visible_limit) {
-                visible[visible_count++] = entry;
-                repaint_needed = true;
-                return;
+                entry.slot = first_free_slot();
+                if (entry.slot >= 0) {
+                    visible[visible_count++] = entry;
+                    repaint_needed = true;
+                    return;
+                }
             }
             if (pending_count == MENU_FLASH_QUEUE_CAPACITY) {
-                remove_visible(0);
-                promote();
+                const int freed_slot = remove_visible(0);
+                promote(freed_slot);
             }
             pending[pending_count++] = entry;
         }
@@ -163,7 +191,23 @@ void message_flash(
 
         int size() const { return visible_count; }
         int waiting() const { return pending_count; }
+        int slot_limit() const { return visible_limit; }
         const MenuFlashEntry &get(int index) const { return visible[index]; }
+        const MenuFlashEntry *get_slot(int slot) const {
+            for (int index = 0; index < visible_count; ++index)
+                if (visible[index].slot == slot)
+                    return &visible[index];
+            return nullptr;
+        }
+        void mark_shown_slot(int slot, uint32_t now) {
+            for (int index = 0; index < visible_count; ++index) {
+                if (visible[index].slot == slot && !visible[index].shown) {
+                    visible[index].shown = true;
+                    visible[index].shown_at = now;
+                    break;
+                }
+            }
+        }
         void mark_shown(int index, uint32_t now) {
             if (!visible[index].shown) {
                 visible[index].shown = true;

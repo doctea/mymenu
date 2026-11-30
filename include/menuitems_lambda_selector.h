@@ -38,6 +38,14 @@ class LambdaSelectorControl : public LambdaNumberControl<DataType> {
         return !LambdaNumberControl<DataType>::readOnly;
     }
 
+    #if ENABLE_MENU_CONTEXT_HELP
+        virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+            LambdaNumberControl<DataType>::describe_help(ctx, help);
+            if (ctx.item_state == HELP_ITEM_OPENED && !this->readOnly)
+                help.set(HELP_TURN, HELP_VERB_CHOOSE);
+        }
+    #endif
+
     virtual int get_index_for_value(DataType value) {
         if (this->available_values == nullptr) return 0;
 

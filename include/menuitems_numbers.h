@@ -517,6 +517,35 @@ class NumberControl : public NumberControlBase {
             return !readOnly;
         }
 
+        #if ENABLE_MENU_CONTEXT_HELP
+            // direct: turning changes the value live, push just closes (or does nothing).
+            // not direct: turning adjusts a pending value; push commits (Set = and close,
+            // Apply = stay open); Back closes without committing.
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+                help.set_name(this->get_label());
+                if (ctx.item_state == HELP_ITEM_SELECTED) {
+                    if (this->readOnly) help.hide(HELP_PUSH);   // action_opened() refuses
+                    else                help.set(HELP_PUSH, HELP_VERB_EDIT);
+                    return;
+                }
+                if (ctx.item_state != HELP_ITEM_OPENED) return;
+                if (this->readOnly) {
+                    help.hide(HELP_TURN);
+                    help.set(HELP_PUSH, HELP_VERB_CLOSE);   // button_select() returns true
+                    return;
+                }
+                if (this->direct) {
+                    help.set(HELP_TURN, HELP_VERB_CHANGE);
+                    if (this->flags.go_back_on_select) help.set(HELP_PUSH, HELP_VERB_DONE);
+                    else                               help.hide(HELP_PUSH);
+                } else {
+                    help.set(HELP_TURN, HELP_VERB_ADJUST);
+                    help.set(HELP_PUSH, this->flags.go_back_on_select ? HELP_VERB_SET : HELP_VERB_APPLY);
+                    help.set(HELP_BACK, HELP_VERB_CANCEL);
+                }
+            }
+        #endif
+
         // override in subclass if need to do something special eg getter/setter
         virtual DataType get_current_value() {
             //if (this->debug)  { Serial.printf("About to get_current_value in %s\n", this->label); Serial_flush(); }

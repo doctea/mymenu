@@ -216,5 +216,19 @@ class SelectorControl : public MenuItem {
             return flags.go_back_on_select;
         }
 
+        #if ENABLE_MENU_CONTEXT_HELP
+            // turning only moves the pending choice; push calls the setter
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+                help.set_name(this->get_label());
+                if (ctx.item_state == HELP_ITEM_SELECTED) {
+                    help.set(HELP_PUSH, HELP_VERB_EDIT);
+                } else if (ctx.item_state == HELP_ITEM_OPENED) {
+                    help.set(HELP_TURN, HELP_VERB_CHOOSE);
+                    help.set(HELP_PUSH, this->flags.go_back_on_select ? HELP_VERB_SET : HELP_VERB_APPLY);
+                    help.set(HELP_BACK, HELP_VERB_CANCEL);
+                }
+            }
+        #endif
+
 };
 

@@ -167,6 +167,12 @@ class LambdaToggleControl : public MenuItem {
             return tft->getCursorY();
         }
 
+        #if ENABLE_MENU_CONTEXT_HELP
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+                menu_help_describe_inline(ctx, help, this->get_label(), HELP_VERB_TOGGLE);   // action_opened() toggles, never opens
+            }
+        #endif
+
         virtual bool action_opened() override {
             //if (this->debug) Serial.printf(F("LambdaToggleControl#action_opened on %s\n"), this->label);
             bool value = !this->getter_func();
@@ -244,6 +250,12 @@ class LambdaActionItem : public MenuItem {
             this->setter_func_2();
     }
 
+    #if ENABLE_MENU_CONTEXT_HELP
+        virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+            menu_help_describe_inline(ctx, help, this->get_label(), HELP_VERB_RUN);      // action_opened() fires, never opens
+        }
+    #endif
+
     virtual bool action_opened() override {
         //Serial.println(F("LambdaActionItem#action_opened"));
         this->on_open();
@@ -311,6 +323,12 @@ class LambdaActionConfirmItem : public LambdaActionItem {
         const int y = this->tft->getCursorY();
         return y;
     }
+
+    #if ENABLE_MENU_CONTEXT_HELP
+        virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+            menu_help_describe_confirm(ctx, help, this->get_label());                    // opens "sure?"; next push fires
+        }
+    #endif
 
     virtual bool action_opened() override {
         //Serial.println(F("ActionConfirmItem#action_opened"));

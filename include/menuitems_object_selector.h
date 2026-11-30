@@ -45,6 +45,17 @@ class ObjectSelectorControl : public NumberControl<int> {
         return true;
     }
 
+    #if ENABLE_MENU_CONTEXT_HELP
+        virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+            NumberControl<int>::describe_help(ctx, help);
+            const bool can_open = !this->readOnly && this->target_object != nullptr && this->getter != nullptr && this->setter != nullptr;
+            if (ctx.item_state == HELP_ITEM_SELECTED && !can_open)
+                help.hide(HELP_PUSH);
+            else if (ctx.item_state == HELP_ITEM_OPENED && !this->readOnly)
+                help.set(HELP_TURN, HELP_VERB_CHOOSE);
+        }
+    #endif
+
     virtual int get_index_for_value(DataType value) {
         if (this->available_values == nullptr) return -1;
 

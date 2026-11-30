@@ -288,6 +288,86 @@ class SubMenuItem : public MenuItem {
             return this->flags.go_back_on_select;
         }
 
+        // Forward the push release to the opened child.  Without this, a child that tracks
+        // press/release (e.g. ObjectMultiToggleControl's hold-and-turn painting) never sees the
+        // release when it lives inside a submenu/bar, and stays in its held mode.
+        virtual bool button_select_released() override {
+            if (is_opened()) {
+                MenuItem *item = items->get(currently_opened);
+                IF_MENU_PERF_PARTIAL_UPDATES(item->post_event(REDRAW_ON_OWN_INPUT);)
+                if (item->button_select_released()) {
+                    IF_MENU_PERF_PARTIAL_UPDATES(item->post_event(REDRAW_ON_CLOSE | REDRAW_ON_DESELECTION);)
+                    currently_selected = currently_opened;
+                    currently_opened = -1;
+                }
+            }
+            return false;
+        }
+
+        #if ENABLE_MENU_CONTEXT_HELP
+            // Follows the same dispatch path as the input handlers above.
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+                help.set_name(this->get_label());
+                if (ctx.item_state != HELP_ITEM_OPENED) {
+                    // highlighted only: Push -> action_opened(); Select -> button_right_unopened()
+                    // does nothing.
+                    help.set(HELP_PUSH, HELP_VERB_OPEN);
+                    // A single selectable child is what the user really acts on: action_opened()
+                    // hands the push straight to it (opening it, or eg toggling it in place), so
+                    // describe the child instead.  A non-openable child (eg an ActionItem) is only
+                    // highlighted by that push, not fired, so Push stays "Open".
+                    if (items->selectable_count() == 1) {
+                        for (int index = 0; index < (int)items->size(); ++index) {
+                            MenuItem *only = items->get(index);
+                            if (only == nullptr || !only->is_selectable()) continue;
+                            MenuHelpContext child_ctx = ctx;
+                            child_ctx.depth = ctx.depth + 1;
+                            // Select still goes to *our* button_right_unopened(), not the child's
+                            const uint8_t locks = help.get_locks();
+                            help.hide(HELP_SELECT);
+                            help.lock(HELP_SELECT);
+                            only->describe_help_with_callback(child_ctx, help);
+                            help.set_locks(locks);
+                            if (!only->is_openable())
+                                help.set(HELP_PUSH, HELP_VERB_OPEN);
+                            break;
+                        }
+                    }
+                    return;
+                }
+                MenuHelpContext child_ctx = ctx;
+                child_ctx.depth = ctx.depth + 1;
+                if (is_opened()) {
+                    // everything except Back-to-close goes to the opened child
+                    MenuItem *child = items->get(currently_opened);
+                    child_ctx.item_state = HELP_ITEM_OPENED;
+                    help.hide(HELP_TURN);
+                    help.hide(HELP_PUSH);
+                    help.hide(HELP_SELECT);
+                    help.set(HELP_BACK, HELP_VERB_CLOSE);   // child->button_back() false => closes child
+                    if (child != nullptr)
+                        child->describe_help_with_callback(child_ctx, help);
+                } else if (currently_selected >= 0 && currently_selected < (int)items->size()) {
+                    // Turn moves between children; Back keeps whatever the parent set (closes us).
+                    MenuItem *child = items->get(currently_selected);
+                    child_ctx.item_state = HELP_ITEM_SELECTED;
+                    help.set(HELP_TURN, HELP_VERB_SELECT);
+                    help.set(HELP_PUSH, HELP_VERB_OPEN);    // child->action_opened(); inline actions override
+                    help.hide(HELP_SELECT);                 // child->button_right_unopened(); child may set
+                    const uint8_t locks = help.get_locks();
+                    help.lock(HELP_TURN);
+                    help.lock(HELP_BACK);
+                    help.lock(HELP_BACK_HOLD);
+                    child->describe_help_with_callback(child_ctx, help);
+                    help.set_locks(locks);
+                } else {
+                    help.set(HELP_TURN, HELP_VERB_SELECT);
+                    help.hide(HELP_PUSH);
+                    help.hide(HELP_SELECT);
+                }
+            }
+        #endif
+
         virtual bool button_back() override {
             //needs_redraw = true;    // force a redraw if we've selected
             if (is_opened() && !items->get(currently_opened)->button_back()) {

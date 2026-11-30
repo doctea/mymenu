@@ -379,6 +379,8 @@ class Menu {
     bool pending_right_press = false;
 
     uint16_t screen_height_cutoff = 100;
+    float screen_height_cutoff_ratio = -1.0f;   // >=0 when set via the float overload, so it can be rescaled
+    bool screen_height_cutoff_is_default = true; // still the constructor's 0.75*height default
     int list_area_start_y = 0;  // Y pixel where the item list starts, cached from previous frame for start_panel calculations
 
     int8_t tab_textsize = 1;
@@ -798,8 +800,15 @@ class Menu {
             if (!back_held) {
                 back_held = true;
                 quickjump_button_pressed();
-            } 
+            }
             return false;
+        }
+        // One Back long-press from a non-panel input (remote viewer, USB keyboard...) that has
+        // already done its own short/long timing and reports each hold exactly once.  The panel
+        // re-arms back_held on its own button press; other sources re-arm it here.
+        bool button_back_hold() {
+            back_held = false;
+            return button_back_longpress();
         }
         bool button_right() {
             Debug_println("button_right()");
@@ -825,6 +834,8 @@ class Menu {
                     post_input_received(item);
                 }
             }
+            // an item may have asked for a contextual jump; do it now that it's finished
+            perform_pending_jump();
             return true;
         }
 
@@ -835,11 +846,29 @@ class Menu {
         FLASHMEM
         void set_screen_height_cutoff(int cutoff) {
             this->screen_height_cutoff = cutoff;
+            this->screen_height_cutoff_ratio = -1.0f;   // absolute value: not rescaled on inset change
+            this->screen_height_cutoff_is_default = false;
         }
 
         FLASHMEM
         void set_screen_height_cutoff(float cutoff) {
-            set_screen_height_cutoff((int)(cutoff * ((float)tft->height()-(3 * tft->getRowHeight()))));
+            this->screen_height_cutoff = (int)(cutoff * ((float)tft->height()-(3 * tft->getRowHeight())));
+            this->screen_height_cutoff_ratio = cutoff;
+            this->screen_height_cutoff_is_default = false;
+        }
+
+        // Reserve a strip at the bottom of the physical screen (e.g. the context-help footer).
+        // tft->height() then reports the usable height, so all layout follows automatically;
+        // this also rescales the scroll cutoff and forces re-measurement + a full repaint.
+        void set_bottom_inset(int pixels) {
+            if (tft->get_bottom_inset() == pixels) return;
+            tft->set_bottom_inset(pixels);
+            if (this->screen_height_cutoff_ratio >= 0.0f)
+                this->set_screen_height_cutoff(this->screen_height_cutoff_ratio);
+            else if (this->screen_height_cutoff_is_default)
+                this->screen_height_cutoff = (int)(0.75f*(float)tft->height());
+            this->recalculate_bottoms = true;
+            this->deferred_full_clear = true;
         }
 
         // FLASHMEM // void setup_menu() causes a section type conflict with int Menu::add_page(const char*, uint16_t)
@@ -1067,6 +1096,135 @@ class Menu {
             if (page_index < 0 || page_index >= (int)pages->size()) return;
             this->open_page(page_index, true);
         }
+
+        // ---- contextual "Go to" (see menu_jump.h) ----
+        // Items call menu_jump_to() from inside their input handlers; the page switch is
+        // deferred to the end of button_right() so the item isn't unwound while it's running.
+        int16_t pending_jump_page_index = -1;
+        bool request_jump(page_t *page) {
+            const int index = page != nullptr ? get_index_for_page(page) : -1;
+            if (index < 0)
+                return false;
+            if (index == selected_page_index) {
+                this->set_last_message("Already on that page");
+                this->set_message_colour(YELLOW);
+                return true;
+            }
+            pending_jump_page_index = (int16_t)index;
+            return true;
+        }
+        void perform_pending_jump() {
+            const int index = pending_jump_page_index;
+            pending_jump_page_index = -1;
+            if (index < 0 || index >= (int)pages->size())
+                return;
+            this->close_overlay();
+            this->jump_to_page_with_return(index);
+            char message[MENU_MESSAGE_MAX];
+            snprintf(message, sizeof(message), "Go to %s", get_selected_page_title());
+            this->set_last_message(message);
+            this->set_message_colour(GREEN);
+        }
+
+        #if ENABLE_MENU_CONTEXT_HELP
+            // ---- Context-sensitive help footer (see menu_context_help.h) ----
+            bool help_enabled = false;
+            // Left edge of each input group as % of screen width, in physical order:
+            // [0] encoder (turn+push), [1] Back (short+hold), [2] Select.  -1 = input not fitted.
+            int8_t help_anchor[3] = { 0, 38, 76 };  // fits 6-letter verbs per action at 240px
+            MenuHelpSnapshot help_snapshot;
+            uint32_t help_drawn_hash = 0;
+            bool help_repaint = true;       // force a repaint next frame
+            bool help_overdrawn = false;    // something drew past tft->height() this frame
+
+            // two textsize-0 rows + divider + padding
+            int get_help_footer_height() {
+                return tft->getSingleRowHeight() * 2 + 5;
+            }
+            void set_context_help(bool enabled) {
+                this->help_enabled = enabled;
+                this->set_bottom_inset(enabled ? get_help_footer_height() : 0);
+                this->help_repaint = true;
+            }
+            bool is_context_help_enabled() const { return help_enabled; }
+            // Configure where each physical input's group is drawn (percent of width), so the
+            // footer mirrors the hardware layout.  Pass -1 for an input the device doesn't have.
+            void set_context_help_anchors(int8_t encoder, int8_t back, int8_t select) {
+                help_anchor[0] = encoder;
+                help_anchor[1] = back;
+                help_anchor[2] = select;
+                help_repaint = true;
+            }
+
+            MenuHelpContext get_help_context() {
+                MenuHelpContext ctx;
+                ctx.quickjump_available = quick_page_index >= 0 &&
+                    (selected_page_index != quick_page_index || before_quickjump_page_index >= 0);
+                ctx.quickjump_returns = quick_page_index >= 0 && selected_page_index == quick_page_index;
+                if (!is_page_opened())
+                    ctx.phase = HELP_PHASE_ROOT;
+                else if (!is_item_opened())
+                    ctx.phase = HELP_PHASE_PAGE;
+                else
+                    ctx.phase = HELP_PHASE_ITEM;
+                return ctx;
+            }
+
+            // Resolve what each input does right now, following the same dispatch path as
+            // knob_left/right, button_select, button_back(+longpress) and button_right above.
+            void describe_help(MenuHelpBuilder &help) {
+                help.reset();
+                MenuHelpContext ctx = get_help_context();
+                if (ctx.quickjump_available)
+                    help.set(HELP_BACK_HOLD, ctx.quickjump_returns ? HELP_VERB_RETURN : HELP_VERB_JUMP);
+                if (selected_page == nullptr)
+                    return;
+                help.set_name(selected_page->title);
+
+                if (ctx.phase == HELP_PHASE_ROOT) {
+                    // knob cycles pages; push and Select both open_page(); short Back does nothing
+                    help.set_context("Page %i/%i", selected_page_index + 1, (int)pages->size());
+                    help.set(HELP_TURN, HELP_VERB_PAGES);
+                    help.set(HELP_PUSH, HELP_VERB_OPEN);
+                    help.set(HELP_SELECT, HELP_VERB_OPEN);
+                    return;
+                }
+
+                MenuItemList *items = selected_page->items;
+                const int count = items != nullptr ? (int)items->size() : 0;
+                // button_back(): closing the only selectable item also closes the page
+                const bool sole_item = selected_page->selectable_count() == 1;
+
+                if (ctx.phase == HELP_PHASE_PAGE) {
+                    help.set(HELP_TURN, HELP_VERB_SELECT);
+                    help.set(HELP_BACK, HELP_VERB_PAGES);
+                    const int selected = selected_page->currently_selected;
+                    if (selected < 0 || selected >= count)
+                        return;
+                    // push -> action_opened(); Select -> button_right_unopened() (no-op unless the item says)
+                    MenuItem *item = items->get(selected);
+                    ctx.item_state = HELP_ITEM_SELECTED;
+                    help.set(HELP_PUSH, HELP_VERB_OPEN);
+                    help.lock(HELP_TURN);
+                    help.lock(HELP_BACK);
+                    help.lock(HELP_BACK_HOLD);
+                    item->describe_help_with_callback(ctx, help);
+                    help.set_locks(0);
+                    return;
+                }
+
+                // an item is opened: it receives everything
+                const int opened = selected_page->currently_opened;
+                if (opened < 0 || opened >= count)
+                    return;
+                ctx.item_state = HELP_ITEM_OPENED;
+                help.set(HELP_BACK, sole_item ? HELP_VERB_PAGES : HELP_VERB_CLOSE);
+                items->get(opened)->describe_help_with_callback(ctx, help);
+            }
+
+            // Paint the footer into [tft->height(), tft->full_height()).  Defined in menuClass.cpp.
+            void draw_help_footer();
+        #endif
 
         // get the index of a page based on title string; returns -1 if not found
         // todo: its plausible that we could have multiple pages with the same title.. so we might want to rework this a bit.

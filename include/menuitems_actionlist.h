@@ -67,6 +67,52 @@ class ActionListMenuItem : public MenuItem {
             return navigator.back();
         }
 
+        #if ENABLE_MENU_CONTEXT_HELP
+            // name = cursor row, context = list title; the source's existing hint() string
+            // ("[sel]=toggle [>]=go to") supplies Push/Select wording.
+            virtual void describe_help(const MenuHelpContext &ctx, MenuHelpBuilder &help) override {
+                help.set_name(this->get_label());
+                if (ctx.item_state == HELP_ITEM_SELECTED) {
+                    if (root_source == nullptr) help.hide(HELP_PUSH);
+                    return;
+                }
+                if (ctx.item_state != HELP_ITEM_OPENED || navigator.get_depth() == 0) return;
+                ActionListSource *source = navigator.current();
+                if (source == nullptr) return;
+                const int16_t cursor = navigator.cursor();
+                if (cursor >= 0 && cursor < source->count()) {
+                    // sources are written for display-width lines: give them that much room,
+                    // then squeeze out alignment padding before using it as the footer name
+                    char row[MENU_C_MAX + 8];
+                    memset(row, 0, sizeof(row));
+                    source->row_text((uint8_t)cursor, row, sizeof(row));
+                    row[sizeof(row) - 1] = '\0';
+                    char name[MENU_HELP_NAME_MAX];
+                    size_t n = 0;
+                    bool space = true;      // also drops leading spaces
+                    for (const char *p = row; *p != '\0' && n < sizeof(name) - 1; ++p) {
+                        if (*p == ' ') {
+                            if (space) continue;
+                            space = true;
+                        } else {
+                            space = false;
+                        }
+                        name[n++] = *p;
+                    }
+                    while (n > 0 && name[n - 1] == ' ') n--;
+                    name[n] = '\0';
+                    help.set_name(name);
+                }
+                const char *title = source->title();
+                help.set_context("%s", title != nullptr ? title : this->get_label());
+                help.set(HELP_TURN, HELP_VERB_SELECT);
+                help.set(HELP_PUSH, HELP_VERB_OPEN);
+                help.hide(HELP_SELECT);
+                if (navigator.get_depth() > 1) help.set(HELP_BACK, "Up");   // pops a level
+                menu_help_apply_hint_string(help, source->hint());
+            }
+        #endif
+
         #ifdef MENU_PERF_PARTIAL_UPDATES
         virtual bool check_needs_redraw_custom(bool selected, bool opened) override {
             const uint32_t signature = content_signature(opened);

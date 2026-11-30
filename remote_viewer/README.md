@@ -6,7 +6,10 @@ A python app for viewing framebuffers sent over serial connection.
 
 Install like:
 
-`python -m venv venv`
+`python -m venv venv`, then `venv/Scripts/pip install -r requirements.txt`
+
+The interactive window uses pygame (it needs key-up events for held gestures);
+headless and page-sweep modes don't.
 
 # Run
 
@@ -18,10 +21,16 @@ python viewer.py COM16
 
 # Use
 
-- 'd' to send a 'knob left'
-- 'f' to send a 'knob right'
-- 'a' to send a 'back button'
-- 'b' to send a 'encoder click'
+The window acts like the device's front panel, including held gestures:
+
+- 'd' / Left, 'f' / Right: turn the knob (hold to keep turning)
+- 'b' / Enter: encoder push. Press and release are sent separately, so
+  holding it while turning works as on the hardware (eg painting a multi-toggle).
+  The title shows `[push held]` while it is down.
+- 'a' / Backspace: Back. A quick press is Back; holding it past the device's
+  long-press time (sent in the hello as `longpress_ms`) is the long press (QuickJump).
+  The viewer times the press itself, so serial lag can't change which one you get.
+- 'n': the Select button, if the device has one
 - 'e' to request a new frame
 - '[' to request previous page
 - ']' to request next page
@@ -78,7 +87,7 @@ Replay a recording without connecting to hardware:
 Replay runs as fast as possible, up to the duration limit; it does not reproduce
 original timing or send commands to a device. Snapshots can be opened directly by
 an assistant for visual inspection. This allows a capture, inspect, fix, replay
-loop without screen-sharing the OpenCV window.
+loop without screen-sharing the viewer window.
 
 The normal window can also be launched for a bounded session:
 

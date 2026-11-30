@@ -21,6 +21,10 @@ Also extended by the [parameters](https://github.com/doctea/parameters) library 
 - (on rp2040 only) [patched bodme/TFT_eSPI library](https://github.com/doctea/TFT_eSPI) needed to fix bug with wrapping not working (leading to missing headers from menus?)
 - [Functional-Vlpp](https://registry.platformio.org/libraries/khoih-prog/Functional-Vlpp/installation) library for lambda support
 
+## Context help footer
+
+`-DENABLE_MENU_CONTEXT_HELP=1` + `menu->set_context_help(true)` adds a footer showing what the encoder, Back and Select do for the focused control. See [README-ADDING-HELP.md](README-ADDING-HELP.md) for describing your own controls.
+
 ## Rendering/Viewer Build Options
 
 - See [docs/render-options.md](docs/render-options.md) for the current display/render/viewer flags, trade-offs, and known pitfalls.

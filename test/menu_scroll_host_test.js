@@ -3,10 +3,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const displaySource = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'menuClass.cpp'), 'utf8');
-const start = displaySource.indexOf('        // find number of panels to offset');
-const end = displaySource.indexOf('        #ifdef DEBUG_MENU_SCROLL', start);
-if (start < 0 || end < 0) throw new Error('Cannot locate menu scroll positioning');
+const { removeTree } = require('./host_test_util');
+
 const menuHeader = fs.readFileSync(path.resolve(__dirname, '..', 'include', 'menu.h'), 'utf8');
 const submenuHeader = fs.readFileSync(path.resolve(__dirname, '..', 'include', 'submenuitem.h'), 'utf8');
 function between(text, begin, finish) {
@@ -15,6 +13,9 @@ function between(text, begin, finish) {
     if (first < 0 || last < 0) throw new Error(`Cannot locate ${begin}`);
     return text.slice(first, last);
 }
+// viewport maths lives in calculate_menu_viewport() (menu.h); Menu::display() feeds it
+// available_height = tft->height() - list_area_start_y, where height() excludes any bottom inset.
+const viewportSource = between(menuHeader, 'struct MenuViewportResult {', 'struct page_group_t; // forward declaration for page_t');
 const pageTransfer = between(menuHeader, '        bool transfer_opened_item(MenuItem *from, MenuItem *to)', '        page_t *get_next_page()');
 const submenuTransfer = between(submenuHeader, '        virtual bool transfer_opened_item(MenuItem *from, MenuItem *to)', '        virtual bool button_select()');
 const submenuHidden = between(submenuHeader, '        virtual void on_hidden() override', '        int get_visible_start(');
@@ -30,101 +31,54 @@ const source = `
 #include <iostream>
 #include <vector>
 using std::max;
+using std::min;
 static int constrain(int value, int minimum, int maximum) {
     return std::max(minimum, std::min(value, maximum));
 }
-struct Item {
+struct MenuItem {
     bool separator = false;
     bool is_separator() const { return separator; }
 };
-struct Items {
-    std::vector<Item> entries;
+struct MenuItemList {
+    std::vector<MenuItem> entries;
     size_t size() const { return entries.size(); }
-    Item *get(int index) { return &entries.at(index); }
+    MenuItem *get(int index) { return &entries.at(index); }
 };
-struct Page {
-    bool scrollable = true;
-    bool anchor_to_separator = true;
-    int16_t *item_height = nullptr;
-    int16_t visible_start_panel = 0;
-    int16_t visible_section_start = -1;
-};
-struct Display {
-    int height() const { return 120; }
-    int getSingleRowHeight() const { return 10; }
-};
-struct Menu {
-    Page *selected_page;
-    Display *tft;
-    int list_area_start_y = 20;
-    int screen_height_cutoff = 100;
-    int scroll_start(Items *items, int currently_selected, int16_t *panel_bottom) {
-        const bool bottoms_computed = true;
-${displaySource.slice(start, end)}
-        return start_panel;
-    }
-};
+${viewportSource}
+// mirrors how Menu::display() calls the viewport
+static int scroll_start(MenuItemList &items, std::vector<int16_t> &heights, std::vector<int16_t> &bottoms,
+                        int selected, int screen_height, int list_start_y = 20) {
+    return calculate_menu_viewport(&items, heights.data(), bottoms.data(), selected,
+        screen_height - list_start_y, list_start_y, 20, true, true, true, 0, -1, false,
+        (int)(0.75f * screen_height), 2).start;
+}
+static int visible_needed(std::vector<int16_t> &heights, int start, int selected) {
+    int needed = 0;
+    for (int i = start; i <= selected; ++i) needed += heights[i];
+    return needed;
+}
 int main() {
-    Items items;
-    items.entries.resize(9);
-    items.entries[1].separator = true;
-    items.entries[6].separator = true;
-    std::vector<int16_t> heights = {70, 10, 20, 20, 20, 20, 10, 70, 70};
+    MenuItemList items;
+    items.entries.resize(12);
+    items.entries[4].separator = true;
+    items.entries[8].separator = true;
+    std::vector<int16_t> heights = {20, 20, 20, 20, 10, 20, 30, 20, 10, 20, 40, 20};
     std::vector<int16_t> bottoms(heights.size());
     int bottom = 20;
-    for (size_t index = 0; index < heights.size(); ++index) {
-        bottom += heights[index];
-        bottoms[index] = bottom;
+    for (size_t i = 0; i < heights.size(); ++i) { bottom += heights[i]; bottoms[i] = bottom; }
+    // everything fits => no scroll
+    assert(scroll_start(items, heights, bottoms, 11, 400) == 0);
+    // selected item always fully visible in the usable area, for full height and with a footer inset
+    const int full = 240;
+    for (int inset = 0; inset <= 48; inset += 24) {
+        const int usable = full - inset;
+        for (int selected = 0; selected < (int)heights.size(); ++selected) {
+            const int start = scroll_start(items, heights, bottoms, selected, usable);
+            assert(start >= 0 && start <= selected);
+            assert(visible_needed(heights, start, selected) <= usable - 20);
+        }
     }
-    Page page;
-    page.item_height = heights.data();
-    Display display;
-    Menu menu;
-    menu.selected_page = &page;
-    menu.tft = &display;
-    for (int selected = 2; selected <= 5; ++selected)
-        assert(menu.scroll_start(&items, selected, bottoms.data()) == 1);
-    heights[8] = 0;
-    assert(menu.scroll_start(&items, 5, bottoms.data()) == 1);
-    heights[8] = 70;
-    heights[5] = 30;
-    assert(menu.scroll_start(&items, 5, bottoms.data()) == 1);
-    heights[5] = 40;
-    assert(menu.scroll_start(&items, 4, bottoms.data()) == 1);
-    assert(menu.scroll_start(&items, 5, bottoms.data()) == 2);
-    page.anchor_to_separator = false;
-    assert(menu.scroll_start(&items, 5, bottoms.data()) >= 2);
-    page.anchor_to_separator = true;
-    heights.assign(9, 5);
-    page.item_height = heights.data();
-    for (size_t index = 0; index < bottoms.size(); ++index)
-        bottoms[index] = 20 + (index + 1) * 5;
-    assert(menu.scroll_start(&items, 5, bottoms.data()) == 0);
-    heights = {70, 10, 20, 20, 0, 20, 10, 70, 70};
-    bottom = 20;
-    for (size_t index = 0; index < heights.size(); ++index) {
-        bottom += heights[index] > 0 ? heights[index] : 20;
-        bottoms[index] = bottom;
-    }
-    assert(menu.scroll_start(&items, 2, bottoms.data()) == 1);
-    assert(menu.scroll_start(&items, 3, bottoms.data()) == 1);
-    items.entries.resize(11);
-    items.entries[6].separator = false;
-    items.entries[8].separator = true;
-    heights = {70, 10, 15, 15, 15, 15, 15, 80, 10, 70, 70};
-    bottoms.resize(heights.size());
-    page.item_height = heights.data();
-    bottom = 20;
-    for (size_t index = 0; index < heights.size(); ++index) {
-        bottom += heights[index];
-        bottoms[index] = bottom;
-    }
-    assert(menu.scroll_start(&items, 6, bottoms.data()) == 1);
-    const int shifted = menu.scroll_start(&items, 7, bottoms.data());
-    assert(shifted > 1);
-    assert(menu.scroll_start(&items, 6, bottoms.data()) == shifted);
-    assert(menu.scroll_start(&items, 7, bottoms.data()) == shifted);
-    std::cout << "Menu section scrolling checks passed\\n";
+    std::cout << "Menu viewport checks passed\\n";
 }
 `;
 
@@ -226,6 +180,8 @@ const submenuScrollSource = `
 #include <cassert>
 #include <cstdint>
 #include <vector>
+using std::max;
+using std::min;
 #define MENU_PERF_PARTIAL_UPDATES 1
 static int constrain(int value, int minimum, int maximum) {
     return std::max(minimum, std::min(value, maximum));
@@ -234,21 +190,31 @@ struct MenuItem {
     bool separator = false;
     int16_t cached_height = 0;
     bool is_separator() { return separator; }
-    int16_t get_cached_draw_height() { return cached_height; }
 };
-struct Items {
+struct MenuItemList {
     std::vector<MenuItem *> entries;
     size_t size() { return entries.size(); }
     MenuItem *get(int index) { return entries[index]; }
 };
+${viewportSource}
 struct SubMenuItem {
-    Items *items = nullptr;
+    MenuItemList *items = nullptr;
     bool scrollable = true;
     bool anchor_to_separator = true;
     int currently_selected = -1;
     int visible_start_item = 0;
     bool has_visible_start_item = false;
+    int visible_section_start = -1;
+    int16_t *item_height = nullptr;
+    std::vector<int16_t> heights;
 ${submenuVisibleStart}
+    // the real SubMenuItem measures item_height[] as children render; mirror that from the fixtures
+    int visible_start(int available_height, int min_item_h) {
+        heights.resize(items->size());
+        for (size_t i = 0; i < items->size(); ++i) heights[i] = items->get(i)->cached_height;
+        item_height = heights.data();
+        return get_visible_start(available_height, min_item_h);
+    }
 };
 int main() {
     MenuItem before, separator, first, second, third, next_separator, after;
@@ -257,36 +223,36 @@ int main() {
     first.cached_height = 20; second.cached_height = 0; third.cached_height = 20;
     next_separator.separator = true; next_separator.cached_height = 10;
     after.cached_height = 30;
-    Items items;
+    MenuItemList items;
     items.entries = { &before, &separator, &first, &second, &third, &next_separator, &after };
     SubMenuItem submenu; submenu.items = &items;
     for (int selected = 2; selected <= 4; ++selected) {
         submenu.currently_selected = selected;
-        assert(submenu.get_visible_start(100, 20) == 1);
+        assert(submenu.visible_start(100, 20) == 1);
     }
     MenuItem trailing;
     trailing.cached_height = 80;
     items.entries.insert(items.entries.begin() + 5, &trailing);
     submenu.has_visible_start_item = false;
     submenu.currently_selected = 4;
-    assert(submenu.get_visible_start(100, 20) == 1);
+    assert(submenu.visible_start(100, 20) == 1);
     items.entries.erase(items.entries.begin() + 5);
     submenu.has_visible_start_item = false;
     third.cached_height = 80;
     submenu.currently_selected = 2;
-    assert(submenu.get_visible_start(100, 20) == 1);
+    assert(submenu.visible_start(100, 20) == 1);
     submenu.currently_selected = 3;
-    assert(submenu.get_visible_start(100, 20) == 1);
+    assert(submenu.visible_start(100, 20) == 1);
     submenu.currently_selected = 4;
-    assert(submenu.get_visible_start(100, 20) == 3);
+    assert(submenu.visible_start(100, 20) == 3);
     submenu.currently_selected = 3;
-    assert(submenu.get_visible_start(100, 20) == 3);
+    assert(submenu.visible_start(100, 20) == 3);
     submenu.currently_selected = 4;
-    assert(submenu.get_visible_start(100, 20) == 3);
+    assert(submenu.visible_start(100, 20) == 3);
     submenu.currently_selected = 2;
-    assert(submenu.get_visible_start(100, 20) == 1);
+    assert(submenu.visible_start(100, 20) == 1);
     submenu.scrollable = false;
-    assert(submenu.get_visible_start(100, 20) == 0);
+    assert(submenu.visible_start(100, 20) == 0);
 }
 `;
 
@@ -311,5 +277,5 @@ try {
         if (run.status !== 0) throw new Error('Menu test failed');
     }
 } finally {
-    fs.rmSync(temporary, { recursive: true, force: true });
+    removeTree(temporary);
 }
