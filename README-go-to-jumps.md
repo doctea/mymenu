@@ -113,11 +113,11 @@ class MyToggleItem : public MultiToggleItemClass<Thing> {
 | `ParameterInputSelectorControl` and `ParameterSlotInputSelectorControl` (parameters) | `BaseParameterInput` | `ParameterManager::addAllParameterInputMenuItems()`, set to the input's *group* page |
 | `SessionTargetControl` (usb_teensy_clocker `menu_session.cpp`) | `SessionController::Target` | a `menu_page(context)` callback passed to `add_target()` in `session_controller.cpp` |
 
-The Session target uses a callback instead of a stored pointer for two reasons. It keeps `session_controller.h` free of display code, and it means setup order doesn't matter. Targets are registered before or after the menu is built, so the page is looked up only when Select is pressed. The Euclid behaviour target resolves its `routing_page_index`.
+The Session target uses a callback instead of a stored pointer for two reasons. It keeps `session_controller.h` free of display code, and it means setup order doesn't matter. Targets are registered before or after the menu is built, so the page is looked up only when Select is pressed. The Euclid behaviour target resolves its `routing_page_index`. In usb_teensy_clocker, `DeviceBehaviourManager::create_single_behaviour_menu_items()` sets this to the behaviour's *first* page, unless the behaviour has already set it itself in `make_menu_items()`. A behaviour's own page (the routing panel, returned items and parameters) is created before `make_menu_items()` whenever it's known to be needed, so it comes ahead of the behaviour's custom pages.
 
 ## Pitfalls
 
-- **Objects without a page of their own.** For example, `MIDIDrumOutput` has no `make_menu_items()`. When an output processor is built with `combine_pages = true`, it gets no "Modx" page either, so its `menu_page` stays `nullptr` and Select does nothing. Either give such objects a sensible fallback page, or accept that there's no jump. For outputs, a reasonable fallback is the enable-toggle page, set right after it is added in `MIDIOutputProcessor::create_menu_items()`:
+- **Objects without a page of their own.** For example, `MIDIDrumOutput` has no `make_menu_items()`. When an output processor is built with `combine_pages = true`, it gets no "Modx" page either, so its `menu_page` would stay `nullptr` and Select would do nothing. Either give such objects a sensible fallback page, or accept that there's no jump. For outputs this is done: `MIDIOutputProcessor::create_menu_items()` falls back to the enable-toggle page, set right after it is added:
 
   ```cpp
   menu->add_page(page_name, C_WHITE, false, group_name);
