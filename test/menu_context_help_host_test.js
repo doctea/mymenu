@@ -19,7 +19,7 @@ const itemsHeader = read('menuitems.h');
 const submenuHeader = read('submenuitem.h');
 const multitoggleHeader = read('menuitems_object_multitoggle.h');
 const numbersHeader = read('menuitems_numbers.h');
-const menuSource = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'menuClass.cpp'), 'utf8');
+const contextHelpSource = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'menu_context_help.cpp'), 'utf8').replace(/\r\n/g, '\n');
 const itemsSource = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'menuitems.cpp'), 'utf8');
 
 function between(text, begin, finish) {
@@ -44,7 +44,7 @@ const submenuInput = between(submenuHeader, '        virtual bool knob_left() ov
 const multitoggleInput = between(multitoggleHeader, '        bool held = false;', '\n};');
 const numberHelp = between(numbersHeader, '        #if ENABLE_MENU_CONTEXT_HELP\n            // direct: turning', '        #endif') + '        #endif\n';
 const formatMenuLine = between(itemsSource, 'void format_menu_line(', '\n}\n') + '\n}\n';
-const footerRender = between(menuSource, '#if ENABLE_MENU_CONTEXT_HELP\n    // Note that something was drawn', '#else\n    #define MENU_HELP_NOTE_BOTTOM');
+const footerRender = between(contextHelpSource, '#if ENABLE_MENU_CONTEXT_HELP\n\tstatic void menu_help_draw_glyph', '\n#endif');
 
 const common = `
 #include <cassert>

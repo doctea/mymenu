@@ -8,6 +8,7 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'menu-flash-'));
 const include = path.resolve(__dirname, '..', 'include');
 const menuHeader = fs.readFileSync(path.join(include, 'menu.h'), 'utf8');
 const menuSource = fs.readFileSync(path.join(include, '..', 'src', 'menuClass.cpp'), 'utf8');
+const menuFlashSource = fs.readFileSync(path.join(include, '..', 'src', 'menu_flash.cpp'), 'utf8');
 function extract(text, start, end) {
     const first = text.indexOf(start);
     const last = text.indexOf(end, first);
@@ -15,7 +16,11 @@ function extract(text, start, end) {
     return text.slice(first, last);
 }
 const messageMethods = extract(menuHeader, '        bool has_messages_log() const', '        // render the last message');
-const messageFunctions = extract(menuSource, 'void message_flash(const MenuFlashMessage &message)', 'void menu_set_last_message(');
+const flashFunctionsStart = menuFlashSource.indexOf('void message_flash(const MenuFlashMessage &message)');
+const flashFunctionsEnd = menuFlashSource.lastIndexOf('\n#endif');
+if (flashFunctionsStart < 0 || flashFunctionsEnd < flashFunctionsStart)
+    throw new Error('Cannot locate flash API definitions');
+const messageFunctions = menuFlashSource.slice(flashFunctionsStart, flashFunctionsEnd);
 const flashBegin = extract(menuSource, '    #if ENABLE_MENU_FLASH\n        const uint32_t flash_now', '    static int frames_drawn');
 const partialClear = extract(menuSource, '        const bool normal_full_clear =', '        } else {\n            // Post selection');
 const overlayAndFlash = extract(menuSource, '    // Draw deferred overlay after the page', '    //tft->updateScreenAsync(false);');
@@ -26,6 +31,7 @@ const source = `
 #include <vector>
 #include "display_abstract.h"
 #include "menu_messages.h"
+uint32_t millis();
 #if ENABLE_MENU_FLASH
 #include "menu_flash_renderer.h"
 #endif
@@ -45,6 +51,8 @@ struct FakeDisplay : DisplayTranslator {
     int clears = 0;
     int dirty_start = 99999;
     int dirty_end = 0;
+    int horizontal_lines = 0;
+    int vertical_lines = 0;
     struct Box { int x, y, width, height; };
     std::vector<Box> frames;
     std::vector<Box> text_bounds;
@@ -75,8 +83,8 @@ struct FakeDisplay : DisplayTranslator {
     }
     void drawRect(int x, int y, int width, int height, uint16_t) override { frames.push_back({x, y, width, height}); }
     void drawLine(int, int, int, int, uint16_t) override {}
-    void drawFastVLine(int, int, int, uint16_t) override {}
-    void drawFastHLine(int, int, int, uint16_t) override {}
+    void drawFastVLine(int, int, int, uint16_t) override { ++vertical_lines; }
+    void drawFastHLine(int, int, int, uint16_t) override { ++horizontal_lines; }
     void fillRect(int, int, int, int, uint16_t) override {}
     void drawRoundRect(int, int, int, int, int, int) override {}
     void fillRoundRect(int, int, int, int, int, int) override {}
@@ -201,6 +209,16 @@ int main() {
     message_flash("Registered", "Session", 19, 1000, 6);
     assert(message_log.size() == 2 && log.size() == 2 && log.get_page_index(1) == 6);
     assert(std::strcmp(log.get(1), "Session: Registered") == 0);
+    MenuFlashMessage quiet("APC40", "Pan knob 1 [74]", 1000, 19);
+    quiet.log_to_history = false;
+    quiet.update_key = 0x41500001;
+    quiet.group_id = 0x41504340;
+    quiet.has_value_indicator = true;
+    quiet.value_indicator = 74.0f / 127.0f;
+    message_flash(quiet);
+    assert(log.size() == 2);
+    assert(message_log.size() == 2);
+    assert(std::strcmp(test_menu.last_message, "APC40: Pan knob 1 [74]") == 0);
     message_flash("No page", "Session", 20, 0);
     assert(log.size() == 3 && log.get_page_index(2) == -1);
 #if MENU_PERF_PARTIAL_UPDATES
@@ -249,6 +267,75 @@ int main() {
     queue.submit(MenuFlashMessage("Replacement", "Replacement notification", 100, 3, 12));
     assert(queue.get_slot(0) != nullptr && queue.get_slot(0)->message.page_index == 12);
     assert(queue.get_slot(1) != nullptr && queue.get_slot(1)->message.page_index == 11);
+
+    MenuFlashQueue keyed_queue;
+    MenuFlashMessage keyed("APC40", "Pan knob 1 [20]", 100, 1);
+    keyed.update_key = 10;
+    keyed.group_id = 7;
+    keyed.priority = MENU_FLASH_PRIORITY_HIGH;
+    MenuFlashMessage filler("Other", "Other", 100, 1);
+    keyed_queue.submit(filler, 5);
+    keyed_queue.mark_shown_slot(0, 5);
+    keyed_queue.submit(keyed, 10);
+    keyed_queue.mark_shown_slot(1, 10);
+    MenuFlashMessage updated("APC40", "Pan knob 1 [90]", 100, 1);
+    updated.update_key = 10;
+    updated.group_id = 7;
+    updated.priority = MENU_FLASH_PRIORITY_HIGH;
+    keyed_queue.submit(updated, 80);
+    assert(keyed_queue.size() == 2 && keyed_queue.waiting() == 0);
+    assert(std::strcmp(keyed_queue.get_slot(1)->message.text, "Pan knob 1 [90]") == 0);
+    assert(keyed_queue.get_slot(1)->shown_at == 80);
+    keyed_queue.update(179, 2);
+    assert(keyed_queue.size() == 1 && keyed_queue.get_slot(1) != nullptr);
+    keyed_queue.update(180, 2);
+    assert(keyed_queue.size() == 0);
+
+    MenuFlashQueue coalesced_queue;
+    coalesced_queue.update(0, 1);
+    MenuFlashMessage current("Current", "Current", 100, 1);
+    current.priority = MENU_FLASH_PRIORITY_HIGH;
+    coalesced_queue.submit(current, 0);
+    MenuFlashMessage waiting("APC40", "Knob [10]", 100, 1);
+    waiting.update_key = 20;
+    coalesced_queue.submit(waiting, 1);
+    waiting.text[7] = '9';
+    coalesced_queue.submit(waiting, 2);
+    assert(coalesced_queue.waiting() == 1);
+    coalesced_queue.mark_shown(0, 0);
+    coalesced_queue.update(100, 1);
+    assert(coalesced_queue.size() == 1 && coalesced_queue.get(0).message.text[7] == '9');
+
+    MenuFlashQueue protected_queue;
+    protected_queue.update(0, 1);
+    MenuFlashMessage protected_message("System", "Protected", 100, 1);
+    protected_message.priority = MENU_FLASH_PRIORITY_HIGH;
+    protected_queue.submit(protected_message, 0);
+    MenuFlashMessage ordinary("Other", "Ordinary", 100, 1);
+    ordinary.update_key = 30;
+    protected_queue.submit(ordinary, 1);
+    assert(protected_queue.get(0).message.priority == MENU_FLASH_PRIORITY_HIGH);
+    assert(protected_queue.waiting() == 1);
+
+    Menu group_menu;
+    menu = &group_menu;
+    MenuFlashMessage grouped("Group", "Visible", 100, 1);
+    grouped.group_id = 44;
+    message_flash(grouped);
+    assert(group_menu.flash_messages.size() == 1);
+    message_flash_clear_group(44);
+    assert(group_menu.flash_messages.size() == 0 && group_menu.flash_messages.waiting() == 0);
+
+    Menu shortened_menu;
+    menu = &shortened_menu;
+    MenuFlashMessage shortened("Group", "Shorten", 1000, 1);
+    shortened.group_id = 45;
+    message_flash(shortened);
+    shortened_menu.flash_messages.mark_shown_slot(0, 100);
+    fake_now = 120;
+    message_flash_shorten_group(45, 10);
+    shortened_menu.flash_messages.update(130, 2);
+    assert(shortened_menu.flash_messages.size() == 0);
 #endif
     for (int index = 0; index < 2 + MENU_FLASH_QUEUE_CAPACITY; ++index)
         queue.submit(MenuFlashMessage("burst", "burst", 100, 0, index));
@@ -288,6 +375,24 @@ int main() {
             largest_body_size_used = true;
     assert(largest_body_size_used);
     assert(display.text_bounds.size() >= 2);
+
+    display.horizontal_lines = 0;
+    MenuFlashQueue indicator_queue;
+    indicator_queue.update(0, 1);
+    MenuFlashMessage indicator("APC40", "Output value", 1000, 0xf0);
+    indicator.has_value_indicator = true;
+    indicator.value_indicator = 0.75f;
+    indicator_queue.submit(indicator, 0);
+    menu_flash_draw(&display, indicator_queue, 20, 42);
+    assert(display.horizontal_lines == 1);
+    display.vertical_lines = 0;
+    indicator.value_indicator_centered = true;
+    indicator.value_indicator = -0.5f;
+    MenuFlashQueue centered_indicator_queue;
+    centered_indicator_queue.update(0, 1);
+    centered_indicator_queue.submit(indicator, 0);
+    menu_flash_draw(&display, centered_indicator_queue, 20, 42);
+    assert(display.vertical_lines == 1);
 #endif
     display.screen_height = 25;
     assert(menu_flash_visible_limit(&display, 20) == 0);

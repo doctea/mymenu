@@ -56,12 +56,43 @@ should refer to pages whose setup is complete. `CircularMessageLog::get()`
 still returns text; `get_page_index()` retrieves the corresponding index.
 
 The default maximum is two visible boxes and eight waiting messages, adjustable
-with `MENU_FLASH_MAX_VISIBLE` and `MENU_FLASH_QUEUE_CAPACITY`. Waiting messages
-are shown in order, and their duration begins on first rendering. If the queue
-fills, the oldest visible box is replaced by the oldest waiting message to make
-room for the new request. On displays too small for a box, status and history
-remain available. Expiry occurs on the next ready display frame; applications
-that push frames separately may show a frame later than it was rendered.
+with `MENU_FLASH_MAX_VISIBLE` and `MENU_FLASH_QUEUE_CAPACITY`. Waiting message
+duration begins on first rendering. If the queue fills, the least-recently-used
+visible message with priority equal to or below the incoming message can be
+replaced to make room. Higher-priority messages are protected. Priorities are
+numeric (`MENU_FLASH_PRIORITY_NORMAL` by default and
+`MENU_FLASH_PRIORITY_HIGH` for the supplied higher level); waiting messages are
+ordered by priority, FIFO within the same priority.
+
+Set a nonzero `update_key` to replace an existing message with the same key.
+Visible updates keep their slot and restart the duration; waiting updates are
+coalesced so stale intermediate values are not shown later. Keyless messages
+retain the ordinary queue behavior. Set `group_id` to associate messages for
+explicit group operations: `message_flash_clear_group(group_id)` removes all
+matching visible and waiting messages, while
+`message_flash_shorten_group(group_id, remaining_ms)` caps their remaining
+display time. Group membership does not otherwise affect expiry or replacement.
+
+`MenuFlashMessage::has_value_indicator` enables a compact range indicator.
+Unipolar values use `value_indicator` in the range 0 to 1. Set
+`value_indicator_centered` for bipolar values in the range -1 to 1. Values are
+clamped when rendered. Set `log_to_history = false` for high-rate updates that
+should refresh the status and flash box without adding history entries.
+
+```cpp
+MenuFlashMessage feedback("Controller", "Knob 1 [74]", 1200, C_WHITE);
+feedback.update_key = 0x1001;
+feedback.group_id = 0x1000;
+feedback.priority = MENU_FLASH_PRIORITY_HIGH;
+feedback.log_to_history = false;
+feedback.has_value_indicator = true;
+feedback.value_indicator = 74.0f / 127.0f;
+message_flash(feedback);
+```
+
+On displays too small for a box, status and history remain available. Expiry
+occurs on the next ready display frame; applications that push frames separately
+may show a frame later than it was rendered.
 
 The source and message are copied into fixed buffers, configured with
 `MENU_FLASH_SOURCE_MAX` and `MENU_FLASH_TEXT_MAX` (including terminators;

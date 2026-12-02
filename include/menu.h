@@ -1442,8 +1442,16 @@ class Menu {
         }
 
         #if ENABLE_MENU_FLASH
-            void queue_flash_message(const MenuFlashMessage &message) {
-                flash_messages.submit(message);
+            void queue_flash_message(const MenuFlashMessage &message, uint32_t now = 0) {
+                flash_messages.submit(message, now);
+            }
+
+            void clear_flash_group(uint32_t group_id) {
+                flash_messages.clear_group(group_id);
+            }
+
+            void shorten_flash_group(uint32_t group_id, uint32_t now, uint32_t remaining_ms) {
+                flash_messages.shorten_group(group_id, now, remaining_ms);
             }
         #endif
 
@@ -1463,13 +1471,15 @@ class Menu {
         void set_last_message(
             const char *msg,
             uint16_t colour = C_WHITE,
-            int page_index = -1
+            int page_index = -1,
+            bool log_to_history = true
         ) {
             IF_MENU_PERF_PARTIAL_UPDATES(mark_message_dirty_if_changed(msg, colour);)
             strncpy(last_message, msg, MENU_MESSAGE_MAX);
             last_message[MENU_MESSAGE_MAX - 1] = '\0';
             this->set_message_colour(colour);
-            this->add_message(msg, page_index);
+            if (log_to_history)
+                this->add_message(msg, page_index);
         }
 
         // render the last message to screen in the correct colours etc

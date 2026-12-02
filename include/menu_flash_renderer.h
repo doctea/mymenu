@@ -1,6 +1,6 @@
 #pragma once
 
-#include "menu_messages.h"
+#include "menu_flash.h"
 
 #if ENABLE_MENU_FLASH
 	#include "display_abstract.h"
@@ -115,6 +115,8 @@
 				+ ((message.colour >> 5) & 63) * 293
 				+ (message.colour & 31) * 114;
 			const uint16_t heading_text = brightness > 16000 ? BLACK : C_WHITE;
+			const int indicator_height = message.has_value_indicator
+				&& box_height >= heading_height + 6 + 8 + display->getRowHeight() ? 8 : 0;
 			display->fillRect(4, box_y, width, box_height, BLACK);
 			display->drawRect(4, box_y, width, box_height, message.colour);
 			display->fillRect(5, box_y + 1, width - 2, heading_height, message.colour);
@@ -133,7 +135,7 @@
 			for (int size = 2; size >= 0; --size) {
 				display->setTextSize(size);
 				line_height = display->getRowHeight();
-				line_count = (box_height - heading_height - 6) / line_height;
+				line_count = (box_height - heading_height - 6 - indicator_height) / line_height;
 				if (line_count > 4)
 					line_count = 4;
 				if (line_count < 1)
@@ -160,13 +162,44 @@
 				used_lines = 1;
 			display->setTextColor(C_WHITE, BLACK);
 			const int body_top = box_y + heading_height + 2;
-			const int body_height = box_height - heading_height - 4;
+			const int body_height = box_height - heading_height - 4 - indicator_height;
 			int text_y = body_top + (body_height - used_lines * line_height) / 2;
 			for (int line = 0; line < used_lines; ++line) {
 				const int text_width = strlen(lines[line]) * display->currentCharacterWidth();
 				display->setCursor(4 + (width - text_width) / 2, text_y);
 				display->print(lines[line]);
 				text_y += line_height;
+			}
+			if (indicator_height > 0) {
+				const int bar_left = 9;
+				const int bar_width = width - 10;
+				const int bar_y = box_y + box_height - 6;
+				display->drawFastHLine(bar_left, bar_y, bar_width, C_WHITE);
+				if (message.value_indicator_centered) {
+					float value = message.value_indicator;
+					if (value < -1.0f)
+						value = -1.0f;
+					else if (value > 1.0f)
+						value = 1.0f;
+					const int center = bar_left + bar_width / 2;
+					display->drawFastVLine(center, bar_y - 2, 5, message.colour);
+					const int half_width = (bar_width / 2) * (int)(value < 0.0f ? -value * 1000.0f : value * 1000.0f) / 1000;
+					if (half_width > 0) {
+						if (value < 0.0f)
+							display->fillRect(center - half_width, bar_y - 1, half_width, 3, message.colour);
+						else
+							display->fillRect(center, bar_y - 1, half_width, 3, message.colour);
+					}
+				} else {
+					float value = message.value_indicator;
+					if (value < 0.0f)
+						value = 0.0f;
+					else if (value > 1.0f)
+						value = 1.0f;
+					const int fill_width = bar_width * (int)(value * 1000.0f) / 1000;
+					if (fill_width > 0)
+						display->fillRect(bar_left, bar_y - 1, fill_width, 3, message.colour);
+				}
 			}
 			queue.mark_shown_slot(slot, now);
 		}
