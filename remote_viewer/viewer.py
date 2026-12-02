@@ -1,5 +1,7 @@
 # viewer.py
 import serial
+import select
+import socket
 import struct
 from PIL import Image
 import numpy as np
@@ -135,6 +137,48 @@ class ReplayTransport:
         if not chunk:
             raise EOFError("End of recorded viewer stream")
         return chunk
+
+
+class SocketTransport:
+    """socket://host:port, e.g. the desktop sim.
+
+    pyserial's own socket:// handler reports in_waiting as just 0 or 1, so the
+    viewer would read each frame one byte at a time and the device gives up on it.
+    """
+    SCHEME = 'socket://'
+
+    def __init__(self, url):
+        host, _, port = url[len(self.SCHEME):].rpartition(':')
+        self.sock = socket.create_connection((host or 'localhost', int(port)), timeout=2)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.sock.settimeout(0.1)
+
+    @property
+    def in_waiting(self):
+        readable, _, _ = select.select([self.sock], [], [], 0)
+        if not readable:
+            return 0
+        # 0 bytes here means the connection closed: report 1 so read() raises
+        return len(self.sock.recv(65536, socket.MSG_PEEK)) or 1
+
+    def read(self, size):
+        try:
+            data = self.sock.recv(size)
+        except socket.timeout:
+            return b''
+        if not data:
+            raise ConnectionError("Device closed the connection")
+        return data
+
+    def write(self, data):
+        self.sock.sendall(data)
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.sock.close()
 
 
 class ViewerStream:
@@ -751,8 +795,11 @@ def main(port, args):
             replay_source = Path(args.replay).open('rb')
             transport = ReplayTransport(replay_source)
         else:
-            transport = serial.Serial(port, BAUD, timeout=0.1, write_timeout=2)
-            time.sleep(0.1)
+            if port.startswith(SocketTransport.SCHEME):
+                transport = SocketTransport(port)
+            else:
+                transport = serial.Serial(port, BAUD, timeout=0.1, write_timeout=2)
+                time.sleep(0.1)
         if args.record_stream:
             recording = Path(args.record_stream).open('xb')
         ser = ViewerStream(transport, recording)
@@ -782,7 +829,7 @@ def positive_seconds(value):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Remote viewer for mymenu-based devices")
-    parser.add_argument("port", nargs="?", default=PORT, help=f"Serial port (default: {PORT})")
+    parser.add_argument("port", nargs="?", default=PORT, help=f"Serial port or socket://host:port (default: {PORT})")
     parser.add_argument("--auto-sweep-pages", action="store_true", help="step through every page and save a screenshot per page")
     parser.add_argument("--page-dwell-ms", type=int, default=2500, help="milliseconds to stay on each page during auto sweep")
     parser.add_argument("--screenshot-dir", default="screenshots", help="output directory for sweep or headless screenshots")
