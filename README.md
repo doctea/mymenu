@@ -109,6 +109,29 @@ Call `message_flash()` from the same execution context as `Menu::display()`;
 the API is not safe for interrupts or unsynchronized cross-core calls. In
 screenless builds, follow the existing `ENABLE_SCREEN` caller guards.
 
+## Direct Control Feedback
+
+`menu_direct_control_feedback.h` turns external-controller activity on
+foundling `DirectControl`s into flash messages. Input handlers record events;
+the main loop shows them:
+
+```cpp
+DirectControlFeedback feedback("APC40");
+
+// in the input handler (may run with interrupts disabled)
+if (control->set(*host, value))
+    feedback.report_change(*host, *control);   // later: "Kick: Steps 12" with a range bar
+feedback.report_mapping("Device 2", slots, 8);  // later: "APC40 Device 2: Kick 1-4, Snare 5-8"
+
+// in loop()
+feedback.flush();
+```
+
+Change messages replace the previous message for the same control, so turning
+a knob updates one box instead of queueing. They skip the history; mapping
+messages are logged. Values are formatted by the control's `format_value()`.
+Without `ENABLE_SCREEN`, `flush()` only discards pending reports.
+
 Run the focused host checks with Node.js and `g++`:
 
 ```sh
