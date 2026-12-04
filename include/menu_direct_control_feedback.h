@@ -29,6 +29,9 @@ struct DirectControlSlot {
 
 class DirectControlFeedback {
 public:
+    // Colour of the flash boxes, e.g. the colour of whatever the controls are currently editing.
+    uint16_t colour = C_WHITE;
+
     explicit DirectControlFeedback(const char *source) : source(source) {}
 
     // A mapped control was changed from the external device; repeats before flush() are merged.
@@ -146,7 +149,7 @@ private:
             format_change(host, control, text, sizeof(text));
             const char *host_label = host.get_direct_control_host_label();
             const char *message_source = host_label != nullptr && host_label[0] != '\0' ? host_label : source;
-            MenuFlashMessage message(message_source, text, DEFAULT_FLASH_MESSAGE_MS, C_WHITE);
+            MenuFlashMessage message(message_source, text, DEFAULT_FLASH_MESSAGE_MS, this->colour);
             message.update_key = change_key(host, control);
             message.log_to_history = false;
             message.has_value_indicator = true;
@@ -163,7 +166,7 @@ private:
                 strncat(message_source, " ", sizeof(message_source) - 1 - strlen(message_source));
                 strncat(message_source, mapping_label, sizeof(message_source) - 1 - strlen(message_source));
             }
-            MenuFlashMessage message(message_source, text[0] ? text : "Nothing mapped", DEFAULT_FLASH_MESSAGE_MS, C_WHITE);
+            MenuFlashMessage message(message_source, text[0] ? text : "Nothing mapped", DEFAULT_FLASH_MESSAGE_MS, this->colour);
             message.update_key = mapping_key();
             message_flash(message);
         }
