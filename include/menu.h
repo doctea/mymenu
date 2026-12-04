@@ -361,6 +361,7 @@ class Menu {
         MenuFlashQueue flash_messages;
         int flash_content_top = 0;
         int flash_painted_top = -1;
+        int flash_box_area_top = -1;    // highest pixel row the boxes covered last time (-1 = none)
     #endif
 
     int last_knob_position = -1;

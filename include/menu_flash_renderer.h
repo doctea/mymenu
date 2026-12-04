@@ -80,7 +80,115 @@
 		return *remaining != '\0';
 	}
 
-	inline void menu_flash_draw(
+	constexpr int menu_flash_box_gap = 4;
+	constexpr int menu_flash_box_max_height = 96;
+	constexpr int menu_flash_indicator_height = 8;
+
+	// How one box will be drawn: only as tall as its message needs.
+	struct MenuFlashBoxLayout {
+		int height = 0;
+		int heading_height = 0;
+		int text_size = 0;
+		int line_height = 0;
+		int used_lines = 1;
+		int indicator_height = 0;
+		char lines[4][MENU_FLASH_TEXT_MAX] = {};
+	};
+
+	// Fits the message text at the largest size (up to message.max_text_size) that needs no more
+	// than 4 lines within max_height; at the smallest size, overlong text is truncated with "...".
+	inline void menu_flash_layout(
+		DisplayTranslator *display,
+		const MenuFlashMessage &message,
+		int width,
+		int max_height,
+		MenuFlashBoxLayout &layout
+	) {
+		display->setTextSize(0);
+		layout.heading_height = display->getRowHeight() + 4;
+		layout.indicator_height = 0;
+		if (message.has_value_indicator)
+			layout.indicator_height = menu_flash_indicator_height;
+		layout.text_size = 0;
+		layout.line_height = display->getRowHeight();
+		layout.used_lines = 1;
+		for (int line = 0; line < 4; ++line)
+			layout.lines[line][0] = '\0';
+
+		int largest_size = message.max_text_size;
+		if (largest_size > 2)
+			largest_size = 2;
+		const int text_space = max_height - layout.heading_height - 6 - layout.indicator_height;
+		for (int size = largest_size; size >= 0; --size) {
+			display->setTextSize(size);
+			const int line_height = display->getRowHeight();
+			const int char_width = display->currentCharacterWidth();
+			if (line_height <= 0 || char_width <= 0)
+				continue;
+			int max_lines = text_space / line_height;
+			if (max_lines > 4)
+				max_lines = 4;
+			if (max_lines < 1)
+				continue;
+			const bool overflow = menu_flash_split_text(message.text, (width - 10) / char_width, max_lines, layout.lines);
+			int used_lines = 0;
+			for (int line = 0; line < max_lines; ++line) {
+				if (layout.lines[line][0] != '\0')
+					used_lines++;
+			}
+			if (used_lines < 1)
+				used_lines = 1;
+			layout.text_size = size;
+			layout.line_height = line_height;
+			layout.used_lines = used_lines;
+			if (!overflow)
+				break;
+		}
+
+		layout.height = layout.heading_height + 6 + layout.used_lines * layout.line_height + layout.indicator_height;
+		if (layout.height > max_height)
+			layout.height = max_height;
+	}
+
+	inline void menu_flash_draw_indicator(
+		DisplayTranslator *display,
+		const MenuFlashMessage &message,
+		int bar_left,
+		int bar_width,
+		int bar_y
+	) {
+		display->drawFastHLine(bar_left, bar_y, bar_width, C_WHITE);
+		if (message.value_indicator_centered) {
+			float value = message.value_indicator;
+			if (value < -1.0f)
+				value = -1.0f;
+			else if (value > 1.0f)
+				value = 1.0f;
+			const int center = bar_left + bar_width / 2;
+			display->drawFastVLine(center, bar_y - 2, 5, message.colour);
+			const int half_width = (bar_width / 2) * (int)(value < 0.0f ? -value * 1000.0f : value * 1000.0f) / 1000;
+			if (half_width > 0) {
+				if (value < 0.0f)
+					display->fillRect(center - half_width, bar_y - 1, half_width, 3, message.colour);
+				else
+					display->fillRect(center, bar_y - 1, half_width, 3, message.colour);
+			}
+			return;
+		}
+		float value = message.value_indicator;
+		if (value < 0.0f)
+			value = 0.0f;
+		else if (value > 1.0f)
+			value = 1.0f;
+		const int fill_width = bar_width * (int)(value * 1000.0f) / 1000;
+		if (fill_width > 0)
+			display->fillRect(bar_left, bar_y - 1, fill_width, 3, message.colour);
+	}
+
+	// Draws the visible boxes stacked up from the bottom of the screen (keeping the top of the page,
+	// e.g. a pattern display, visible), each only as tall as its message needs.
+	// Returns the top of the painted area, or -1 if nothing was drawn.
+	inline int menu_flash_draw(
 		DisplayTranslator *display,
 		MenuFlashQueue &queue,
 		int top,
@@ -88,7 +196,7 @@
 	) {
 		const int slot_count = queue.slot_limit();
 		if (slot_count == 0)
-			return;
+			return -1;
 		if (top < 0)
 			top = 0;
 		const int old_x = display->getCursorX();
@@ -96,119 +204,83 @@
 		const int old_size = display->getTextSize() - (int)display->default_textsize;
 		const bool old_wrap = display->isTextWrap();
 		display->setTextWrap(false);
+
 		const int width = display->width() - 8;
-		const int available = display->height() - top - 4;
-		int box_height = (available - (slot_count - 1) * 4) / slot_count;
-		if (box_height > 96)
-			box_height = 96;
-		const int total_height = box_height * slot_count + (slot_count - 1) * 4;
-		const int start_y = top;
-		for (int slot = 0; slot < slot_count; ++slot) {
+		const int bottom = display->height() - 2;
+		int max_height = (bottom - top - (slot_count - 1) * menu_flash_box_gap) / slot_count;
+		if (max_height > menu_flash_box_max_height)
+			max_height = menu_flash_box_max_height;
+
+		// lay out bottom-up: the last slot sits at the bottom of the screen
+		static MenuFlashBoxLayout layouts[MENU_FLASH_MAX_VISIBLE];
+		int box_y[MENU_FLASH_MAX_VISIBLE];
+		int painted_top = -1;
+		int y = bottom;
+		for (int slot = slot_count - 1; slot >= 0; --slot) {
+			box_y[slot] = -1;
 			const MenuFlashEntry *entry = queue.get_slot(slot);
 			if (entry == nullptr)
 				continue;
+			menu_flash_layout(display, entry->message, width, max_height, layouts[slot]);
+			y -= layouts[slot].height;
+			box_y[slot] = y;
+			painted_top = y;
+			y -= menu_flash_box_gap;
+		}
+
+		for (int slot = 0; slot < slot_count; ++slot) {
+			const MenuFlashEntry *entry = queue.get_slot(slot);
+			if (entry == nullptr || box_y[slot] < 0)
+				continue;
 			const MenuFlashMessage &message = entry->message;
-			const int box_y = start_y + slot * (box_height + 4);
-			display->setTextSize(0);
-			const int heading_height = display->getRowHeight() + 4;
+			const MenuFlashBoxLayout &layout = layouts[slot];
+			const int box_top = box_y[slot];
+
 			const int brightness = ((message.colour >> 11) & 31) * 299
 				+ ((message.colour >> 5) & 63) * 293
 				+ (message.colour & 31) * 114;
-			const uint16_t heading_text = brightness > 16000 ? BLACK : C_WHITE;
-			const int indicator_height = message.has_value_indicator
-				&& box_height >= heading_height + 6 + 8 + display->getRowHeight() ? 8 : 0;
-			display->fillRect(4, box_y, width, box_height, BLACK);
-			display->drawRect(4, box_y, width, box_height, message.colour);
-			display->fillRect(5, box_y + 1, width - 2, heading_height, message.colour);
+			uint16_t heading_text = C_WHITE;
+			if (brightness > 16000)
+				heading_text = BLACK;
+
+			display->fillRect(4, box_top, width, layout.height, BLACK);
+			display->drawRect(4, box_top, width, layout.height, message.colour);
+			display->fillRect(5, box_top + 1, width - 2, layout.heading_height, message.colour);
+
+			display->setTextSize(0);
 			char heading[4][MENU_FLASH_TEXT_MAX];
-			int heading_width = (width - 10) / display->currentCharacterWidth();
+			const int heading_width = (width - 10) / display->currentCharacterWidth();
 			menu_flash_split_text(message.source, heading_width, 1, heading);
 			display->setTextColor(heading_text, message.colour);
-			display->setCursor(9, box_y + 3);
+			display->setCursor(9, box_top + 3);
 			display->print(heading[0]);
 
-			char lines[4][MENU_FLASH_TEXT_MAX];
-			int line_height = 0;
-			int line_count = 0;
-			int used_lines = 1;
-			bool fits = false;
-			for (int size = 2; size >= 0; --size) {
-				display->setTextSize(size);
-				line_height = display->getRowHeight();
-				line_count = (box_height - heading_height - 6 - indicator_height) / line_height;
-				if (line_count > 4)
-					line_count = 4;
-				if (line_count < 1)
-					continue;
-				const int char_width = display->currentCharacterWidth();
-				if (char_width <= 0)
-					continue;
-				const bool overflow = menu_flash_split_text(message.text, (width - 10) / char_width, line_count, lines);
-				used_lines = 0;
-				for (int line = 0; line < line_count; ++line) {
-					if (lines[line][0] != '\0')
-						used_lines++;
-				}
-				if (used_lines < 1)
-					used_lines = 1;
-				if (!overflow) {
-					fits = true;
-					break;
-				}
-				if (size == 0)
-					break;
-			}
-			if (!fits && used_lines < 1)
-				used_lines = 1;
+			display->setTextSize(layout.text_size);
 			display->setTextColor(C_WHITE, BLACK);
-			const int body_top = box_y + heading_height + 2;
-			const int body_height = box_height - heading_height - 4 - indicator_height;
-			int text_y = body_top + (body_height - used_lines * line_height) / 2;
-			for (int line = 0; line < used_lines; ++line) {
-				const int text_width = strlen(lines[line]) * display->currentCharacterWidth();
+			const int body_top = box_top + layout.heading_height + 2;
+			const int body_height = layout.height - layout.heading_height - 4 - layout.indicator_height;
+			int text_y = body_top + (body_height - layout.used_lines * layout.line_height) / 2;
+			for (int line = 0; line < layout.used_lines; ++line) {
+				const int text_width = strlen(layout.lines[line]) * display->currentCharacterWidth();
 				display->setCursor(4 + (width - text_width) / 2, text_y);
-				display->print(lines[line]);
-				text_y += line_height;
+				display->print(layout.lines[line]);
+				text_y += layout.line_height;
 			}
-			if (indicator_height > 0) {
-				const int bar_left = 9;
-				const int bar_width = width - 10;
-				const int bar_y = box_y + box_height - 6;
-				display->drawFastHLine(bar_left, bar_y, bar_width, C_WHITE);
-				if (message.value_indicator_centered) {
-					float value = message.value_indicator;
-					if (value < -1.0f)
-						value = -1.0f;
-					else if (value > 1.0f)
-						value = 1.0f;
-					const int center = bar_left + bar_width / 2;
-					display->drawFastVLine(center, bar_y - 2, 5, message.colour);
-					const int half_width = (bar_width / 2) * (int)(value < 0.0f ? -value * 1000.0f : value * 1000.0f) / 1000;
-					if (half_width > 0) {
-						if (value < 0.0f)
-							display->fillRect(center - half_width, bar_y - 1, half_width, 3, message.colour);
-						else
-							display->fillRect(center, bar_y - 1, half_width, 3, message.colour);
-					}
-				} else {
-					float value = message.value_indicator;
-					if (value < 0.0f)
-						value = 0.0f;
-					else if (value > 1.0f)
-						value = 1.0f;
-					const int fill_width = bar_width * (int)(value * 1000.0f) / 1000;
-					if (fill_width > 0)
-						display->fillRect(bar_left, bar_y - 1, fill_width, 3, message.colour);
-				}
-			}
+
+			if (layout.indicator_height > 0)
+				menu_flash_draw_indicator(display, message, 9, width - 10, box_top + layout.height - 6);
+
 			queue.mark_shown_slot(slot, now);
 		}
+
 		display->setTextSize(old_size < 0 ? 0 : old_size);
 		display->setTextColor(C_WHITE, BLACK);
 		display->setTextWrap(old_wrap);
 		display->setCursor(old_x, old_y);
 		#if MENU_PERF_PARTIAL_UPDATES
-			display->set_dirty_region(start_y, start_y + total_height);
+			if (painted_top >= 0)
+				display->set_dirty_region(painted_top, bottom);
 		#endif
+		return painted_top;
 	}
 #endif

@@ -721,10 +721,16 @@ int Menu::display() {
             flash_messages.request_repaint();
         }
         if (!flash_messages.needs_repaint() && flash_messages.size() > 0) {
-            menu_flash_draw(tft, flash_messages, flash_content_top, flash_now);
+            const int box_area_top = menu_flash_draw(tft, flash_messages, flash_content_top, flash_now);
+            // boxes are sized to their messages: if they now cover less, the page underneath
+            // needs repainting to clear what they left behind
+            if (flash_box_area_top >= 0 && box_area_top > flash_box_area_top)
+                flash_messages.request_repaint();
+            flash_box_area_top = box_area_top;
             flash_painted_top = flash_content_top;
         } else if (flash_messages.size() == 0) {
             flash_painted_top = -1;
+            flash_box_area_top = -1;
         } else if (flash_painted_top != flash_content_top) {
             flash_painted_top = -1;
         }

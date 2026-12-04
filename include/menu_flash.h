@@ -40,6 +40,9 @@ struct MenuFlashMessage {
     bool has_value_indicator = false;
     bool value_indicator_centered = false;
     float value_indicator = 0.0f;
+    // Largest text size (0-2) the body may use; boxes are sized to their content, so a lower
+    // value keeps frequent messages (e.g. knob turns) small.
+    uint8_t max_text_size = 2;
 
     MenuFlashMessage() = default;
 
