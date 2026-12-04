@@ -43,11 +43,13 @@
 			while (*remaining == ' ')
 				++remaining;
 			int length = 0;
-			while (length < width && remaining[length] != '\0')
+			while (length < width && remaining[length] != '\0' && remaining[length] != '\n')
 				++length;
 
+			// '\n' forces a line break, e.g. for a grid of labels
+			const bool forced_break = remaining[length] == '\n';
 			int copy_length = length;
-			if (remaining[length] != '\0') {
+			if (!forced_break && remaining[length] != '\0') {
 				int last_space = -1;
 				for (int index = 0; index < length; ++index) {
 					if (remaining[index] == ' ')
@@ -63,6 +65,8 @@
 			}
 			lines[line][copy_length] = '\0';
 			remaining += copy_length;
+			if (forced_break)
+				++remaining;
 			while (*remaining == ' ')
 				++remaining;
 
