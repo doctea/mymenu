@@ -84,6 +84,19 @@ int main() {
     feedback.flush();
     assert(flashed.size() == 4);
 
+    // a note says why a change isn't heard yet; a repeat before flush() takes the newest style
+    DirectControlChangeStyle style;
+    style.note = "master x0";
+    feedback.report_change(kick, level, style);
+    style.note = "frozen";
+    style.centred = true;
+    feedback.report_change(kick, level, style);
+    feedback.flush();
+    assert(flashed.size() == 5 && std::string(flashed.back().text) == "Level 6 (frozen)");
+    // a 0..8 control asked to be centred: 6 of 8 is half way from the middle to the top
+    assert(flashed.back().value_indicator_centered && flashed.back().value_indicator == 0.5f);
+    flashed.pop_back();
+
     DirectControlSlot slots[8];
     for (int index = 0; index < 2; ++index) {
         slots[index] = {&kick, kick.get_direct_control(index)};

@@ -86,7 +86,9 @@
 
 	constexpr int menu_flash_box_gap = 4;
 	constexpr int menu_flash_box_max_height = 96;
-	constexpr int menu_flash_indicator_height = 8;
+	constexpr int menu_flash_indicator_bar_height = 6;
+	// the bar, the centre mark poking out above it, and a margin to the box's bottom edge
+	constexpr int menu_flash_indicator_height = menu_flash_indicator_bar_height + 5;
 
 	// How one box will be drawn: only as tall as its message needs.
 	struct MenuFlashBoxLayout {
@@ -154,29 +156,34 @@
 			layout.height = max_height;
 	}
 
+	// A white track with the value filled in: from the left (0..1), or from a centre mark (-1..1).
 	inline void menu_flash_draw_indicator(
 		DisplayTranslator *display,
 		const MenuFlashMessage &message,
 		int bar_left,
 		int bar_width,
-		int bar_y
+		int bar_top
 	) {
-		display->drawFastHLine(bar_left, bar_y, bar_width, C_WHITE);
+		const int bar_height = menu_flash_indicator_bar_height;
+		display->drawFastHLine(bar_left, bar_top + bar_height / 2, bar_width, C_WHITE);
 		if (message.value_indicator_centered) {
 			float value = message.value_indicator;
 			if (value < -1.0f)
 				value = -1.0f;
 			else if (value > 1.0f)
 				value = 1.0f;
+			float magnitude = value;
+			if (value < 0.0f)
+				magnitude = -value;
 			const int center = bar_left + bar_width / 2;
-			display->drawFastVLine(center, bar_y - 2, 5, message.colour);
-			const int half_width = (bar_width / 2) * (int)(value < 0.0f ? -value * 1000.0f : value * 1000.0f) / 1000;
-			if (half_width > 0) {
-				if (value < 0.0f)
-					display->fillRect(center - half_width, bar_y - 1, half_width, 3, message.colour);
-				else
-					display->fillRect(center, bar_y - 1, half_width, 3, message.colour);
-			}
+			display->drawFastVLine(center, bar_top - 2, bar_height + 4, message.colour);
+			const int half_width = (bar_width / 2) * (int)(magnitude * 1000.0f) / 1000;
+			if (half_width <= 0)
+				return;
+			if (value < 0.0f)
+				display->fillRect(center - half_width, bar_top, half_width, bar_height, message.colour);
+			else
+				display->fillRect(center, bar_top, half_width, bar_height, message.colour);
 			return;
 		}
 		float value = message.value_indicator;
@@ -186,7 +193,7 @@
 			value = 1.0f;
 		const int fill_width = bar_width * (int)(value * 1000.0f) / 1000;
 		if (fill_width > 0)
-			display->fillRect(bar_left, bar_y - 1, fill_width, 3, message.colour);
+			display->fillRect(bar_left, bar_top, fill_width, bar_height, message.colour);
 	}
 
 	// Draws the visible boxes stacked up from the bottom of the screen (keeping the top of the page,
@@ -271,8 +278,11 @@
 				text_y += layout.line_height;
 			}
 
-			if (layout.indicator_height > 0)
-				menu_flash_draw_indicator(display, message, 9, width - 10, box_top + layout.height - 6);
+			if (layout.indicator_height > 0) {
+				// the bar's bottom row sits 4 pixels above the box's bottom edge
+				const int bar_top = box_top + layout.height - 4 - menu_flash_indicator_bar_height;
+				menu_flash_draw_indicator(display, message, 9, width - 10, bar_top);
+			}
 
 			queue.mark_shown_slot(slot, now);
 		}
