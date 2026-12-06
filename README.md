@@ -135,7 +135,7 @@ Without `ENABLE_SCREEN`, `flush()` only discards pending reports.
 Run the focused host checks with Node.js and `g++`:
 
 ```sh
-node test/menu_flash_host_test.js
+node test/direct_control_feedback_host_test.js
 ```
 
 ## Object Selector Controls
