@@ -95,6 +95,16 @@ int main() {
     assert(flashed.size() == 5 && std::string(flashed.back().text) == "Level 6 (frozen)");
     // a 0..8 control asked to be centred: 6 of 8 is half way from the middle to the top
     assert(flashed.back().value_indicator_centered && flashed.back().value_indicator == 0.5f);
+    assert(flashed.back().colour == feedback.colour);
+    flashed.pop_back();
+
+    // a change can bring its own colour, e.g. the pattern it edits
+    DirectControlChangeStyle coloured;
+    coloured.has_colour = true;
+    coloured.colour = 0x1234;
+    feedback.report_change(kick, level, coloured);
+    feedback.flush();
+    assert(flashed.size() == 5 && flashed.back().colour == 0x1234);
     flashed.pop_back();
 
     DirectControlSlot slots[8];

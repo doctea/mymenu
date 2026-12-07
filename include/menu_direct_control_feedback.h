@@ -35,6 +35,10 @@ struct DirectControlChangeStyle {
     // Draw the value bar from the middle of the range, e.g. for a 0..1 control whose middle means
     // "no change". Ranges spanning zero (e.g. -4..4) are always drawn from the middle.
     bool centred = false;
+    // Optional colour for this change's flash, e.g. the colour of the pattern being edited; otherwise
+    // the feedback's own colour.
+    bool has_colour = false;
+    uint16_t colour = 0;
 };
 
 class DirectControlFeedback {
@@ -190,7 +194,10 @@ private:
             format_change(host, control, text, sizeof(text), style.note);
             const char *host_label = host.get_direct_control_host_label();
             const char *message_source = host_label != nullptr && host_label[0] != '\0' ? host_label : source;
-            MenuFlashMessage message(message_source, text, DEFAULT_FLASH_MESSAGE_MS, this->colour);
+            uint16_t message_colour = this->colour;
+            if (style.has_colour)
+                message_colour = style.colour;
+            MenuFlashMessage message(message_source, text, DEFAULT_FLASH_MESSAGE_MS, message_colour);
             message.update_key = change_key(host, control);
             message.log_to_history = false;
             message.has_value_indicator = true;
