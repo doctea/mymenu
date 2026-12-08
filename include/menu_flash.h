@@ -43,6 +43,9 @@ struct MenuFlashMessage {
     // Largest text size (0-2) the body may use; boxes are sized to their content, so a lower
     // value keeps frequent messages (e.g. knob turns) small.
     uint8_t max_text_size = 2;
+    // Draw the box nearly the full screen width (1-pixel margins instead of 4), for a few more
+    // characters per line, e.g. a grid of labels in large text.
+    bool wide = false;
 
     MenuFlashMessage() = default;
 

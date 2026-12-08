@@ -90,6 +90,10 @@ feedback.value_indicator = 74.0f / 127.0f;
 message_flash(feedback);
 ```
 
+Set `max_text_size` (0-2) to cap the body's text size; the box uses the largest
+size up to that which fits. Set `wide = true` to draw the box nearly the full
+screen width, for a few more characters per line.
+
 On displays too small for a box, status and history remain available. Expiry
 occurs on the next ready display frame; applications that push frames separately
 may show a frame later than it was rendered.
