@@ -177,10 +177,12 @@ class SubMenuItem : public MenuItem {
                     tft->setTextColor(this->default_fg, this->default_bg);
                     y = tft->getCursorY();
                     if (item_height != nullptr && i >= 0 && i < (int)items->size()) {
-                        const int measured_height = y - item_start_y;
-                        if (measured_height > 0 &&
-                            (measured_height > item_height[i] || i == currently_selected))
-                            item_height[i] = measured_height;
+                        const int measured_height = max(0, y - item_start_y);
+                        // An item drawn entirely on screen shows its true height, so take it even
+                        // if that is shorter than before, or nothing at all.  One cut off by the
+                        // bottom edge may have stopped short, so it can only raise the estimate.
+                        if (y <= tft->height() || i == currently_selected || measured_height > item_height[i])
+                            item_height[i] = measured_height > 0 ? measured_height : MENU_ITEM_HEIGHT_NOTHING;
                     }
                     if (y >= tft->height()) {
                         for (++it; it != items->end(); ++it) (*it)->on_hidden();

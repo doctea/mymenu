@@ -178,6 +178,10 @@ struct MenuViewportResult {
     bool has_visible_start = false;
 };
 
+// item_height[] entries: >0 is a measured height and 0 means not measured yet (the fallback
+// height is assumed).  This marks an item that has been measured and draws nothing.
+static const int16_t MENU_ITEM_HEIGHT_NOTHING = -1;
+
 inline MenuViewportResult calculate_menu_viewport(
     MenuItemList *items,
     const int16_t *item_height,
@@ -206,6 +210,8 @@ inline MenuViewportResult calculate_menu_viewport(
     auto height_of = [=](int index) -> int {
         if (item_height != nullptr && item_height[index] > 0)
             return item_height[index];
+        if (item_height != nullptr && item_height[index] == MENU_ITEM_HEIGHT_NOTHING)
+            return 0;
         if (item_bottom != nullptr && item_bottom[index] > 0) {
             const int top = index > 0 ? item_bottom[index - 1] : list_start_y;
             return max(fallback_height, (int)item_bottom[index] - top);
@@ -266,7 +272,7 @@ inline MenuViewportResult calculate_menu_viewport(
         for (int index = item_count - 1; index >= 0; --index) {
             if (item_height[index] == 0)
                 break;
-            suffix_height += item_height[index];
+            suffix_height += height_of(index);
             if (suffix_height > available_height)
                 break;
             scroll_ceiling = index;

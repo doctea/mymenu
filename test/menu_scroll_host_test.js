@@ -20,6 +20,8 @@ const pageTransfer = between(menuHeader, '        bool transfer_opened_item(Menu
 const submenuTransfer = between(submenuHeader, '        virtual bool transfer_opened_item(MenuItem *from, MenuItem *to)', '        virtual bool button_select()');
 const submenuHidden = between(submenuHeader, '        virtual void on_hidden() override', '        int get_visible_start(');
 const submenuVisibleStart = between(submenuHeader, '        int get_visible_start(', '        //bool needs_redraw');
+// get_visible_start() plus the real display(), which is what measures the children
+const submenuLayout = between(submenuHeader, '        int get_visible_start(', '        virtual void set_overlay_display(');
 const pageUnwind = between(menuHeader, '    void unwind_page_opened_state(page_t *page)', '    /// Post REDRAW_ON_OWN_INPUT');
 const pageSelect = between(menuHeader, '        void select_page(unsigned int p, bool unwind = true)', '        void open_page(');
 const submenuBack = between(submenuHeader, '        virtual bool button_back() override', '        virtual bool button_right_unopened() override');
@@ -256,11 +258,155 @@ int main() {
 }
 `;
 
+// Drives the real SubMenuItem::display(), so the heights are the ones it measures itself
+// rather than ones handed to it.
+const submenuMeasureSource = `
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <vector>
+using std::max;
+using std::min;
+#define BLACK 0
+#define Serial_printf(...)
+#define Serial_flush()
+static int constrain(int value, int minimum, int maximum) {
+    return std::max(minimum, std::min(value, maximum));
+}
+struct Coord {
+    int x, y;
+    Coord(int in_x, int in_y) : x(in_x), y(in_y) {}
+};
+struct Display {
+    int screen_height = 200;
+    int cursor_y = 0;
+    int height() { return screen_height; }
+    int getSingleRowHeight() { return 8; }
+    int getCursorY() { return cursor_y; }
+    void setCursor(int, int y) { cursor_y = y; }
+    void setTextColor(int, int) {}
+    void drawRect(int, int, int, int, int) {}
+    void printf(const char *, ...) {}
+};
+struct MenuItem {
+    Display *tft = nullptr;
+    bool debug = false;
+    int default_fg = 0, default_bg = 0;
+    const char *label = "";
+    bool separator = false;
+    int draws = 0;          // pixels this item draws; 0 = nothing, like LowMemorySwitcherMenuItem
+    bool shown = false;
+    int bottom = 0;
+    virtual ~MenuItem() = default;
+    bool is_separator() { return separator; }
+    virtual bool allow_takeover() { return false; }
+    virtual void on_hidden() {}
+    void colours(bool, int, int) {}
+    int header(const char *, Coord pos, bool, bool) {
+        tft->setCursor(0, pos.y + 12);
+        return tft->getCursorY();
+    }
+    virtual int display(Coord pos, bool, bool) {
+        if (draws > 0) tft->setCursor(0, pos.y + draws);    // drawing nothing leaves the cursor alone
+        shown = true;
+        bottom = tft->getCursorY();
+        return bottom;
+    }
+};
+struct MenuItemList {
+    std::vector<MenuItem *> entries;
+    size_t size() { return entries.size(); }
+    MenuItem *get(int index) { return entries[index]; }
+    std::vector<MenuItem *>::iterator begin() { return entries.begin(); }
+    std::vector<MenuItem *>::iterator end() { return entries.end(); }
+};
+${viewportSource}
+struct SubMenuItem : MenuItem {
+    MenuItemList *items = nullptr;
+    bool always_show = false;
+    bool scrollable = true;
+    bool anchor_to_separator = true;
+    int currently_selected = -1;
+    int currently_opened = -1;
+    int visible_start_item = 0;
+    bool has_visible_start_item = false;
+    int visible_section_start = -1;
+    int16_t *item_height = nullptr;
+    bool is_opened() { return currently_opened != -1; }
+${submenuLayout}
+};
+// one frame of the opened submenu, drawn below whatever is pinned above it; returns the first item drawn
+static int frame(SubMenuItem &submenu, int pinned_height) {
+    for (auto *item : *submenu.items) item->shown = false;
+    submenu.tft->setCursor(0, pinned_height);
+    submenu.display(Coord(0, pinned_height), true, true);
+    return submenu.visible_start_item;
+}
+int main() {
+    // shaped like a CV Output channel page: bars, separators, and a switcher that draws nothing
+    const int draws[] = { 30, 20, 30, 10, 20, 10, 20, 0, 20, 10 };
+    const int count = sizeof(draws) / sizeof(draws[0]);
+    const int switcher = 7;
+    std::vector<MenuItem> rows(count);
+    std::vector<int16_t> heights(count, 0);
+    Display display;
+    MenuItemList items;
+    for (int i = 0; i < count; ++i) {
+        rows[i].tft = &display;
+        rows[i].draws = draws[i];
+        items.entries.push_back(&rows[i]);
+    }
+    rows[3].separator = rows[5].separator = true;
+    SubMenuItem submenu;
+    submenu.tft = &display;
+    submenu.items = &items;
+    submenu.item_height = heights.data();
+    submenu.currently_selected = 0;
+
+    // 200px screen, 12px submenu header, 170px of rows
+    const int pinned_shown = 60;    // 128px left: has to scroll
+    const int pinned_hidden = 8;    // 180px left: everything fits, with 10px to spare
+
+    // too little room: scrolls, and the selected row is always fully on screen
+    bool scrolled = false;
+    for (int selected = 0; selected < count; ++selected) {
+        if (rows[selected].separator || selected == switcher) continue;
+        submenu.currently_selected = selected;
+        frame(submenu, pinned_shown);
+        scrolled = scrolled || frame(submenu, pinned_shown) > 0;
+        assert(rows[selected].shown && rows[selected].bottom <= display.screen_height);
+    }
+    assert(scrolled);
+
+    // pinned panel hidden while scrolled to the last row: it all fits now, so back to the top...
+    frame(submenu, pinned_hidden);
+    assert(frame(submenu, pinned_hidden) == 0);
+    // ...and it stays there whichever row is selected
+    for (int selected = count - 1; selected >= 0; --selected) {
+        if (rows[selected].separator || selected == switcher) continue;
+        submenu.currently_selected = selected;
+        assert(frame(submenu, pinned_hidden) == 0);
+        for (int i = 0; i < count; ++i) assert(rows[i].shown);
+    }
+
+    // a row that grows past the spare room unlocks the viewport; shrinking back locks it again,
+    // even though that row is never the selected one
+    submenu.currently_selected = count - 1;
+    rows[8].draws = 40;
+    frame(submenu, pinned_hidden);
+    assert(frame(submenu, pinned_hidden) > 0);
+    assert(rows[count - 1].shown && rows[count - 1].bottom <= display.screen_height);
+    rows[8].draws = 20;
+    frame(submenu, pinned_hidden);
+    assert(frame(submenu, pinned_hidden) == 0);
+}
+`;
+
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'menu-scroll-test-'));
 try {
     const sourceFile = path.join(temporary, 'test.cpp');
     const executable = path.join(temporary, process.platform === 'win32' ? 'test.exe' : 'test');
-    for (const testSource of [source, transferSource, submenuScrollSource]) {
+    for (const testSource of [source, transferSource, submenuScrollSource, submenuMeasureSource]) {
         fs.writeFileSync(sourceFile, testSource);
         const compile = spawnSync(process.env.CXX || 'g++', [
             '-std=c++11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
