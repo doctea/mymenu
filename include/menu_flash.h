@@ -46,6 +46,11 @@ struct MenuFlashMessage {
     // Draw the box nearly the full screen width (1-pixel margins instead of 4), for a few more
     // characters per line, e.g. a grid of labels in large text.
     bool wide = false;
+    // Optional, both empty by default (drawn as before): a title in large text under the heading,
+    // e.g. the name of what the message is about, and a short note at the heading's right end,
+    // e.g. "1/3". See set_title().
+    char title[MENU_FLASH_SOURCE_MAX] = {};
+    char corner[8] = {};
 
     MenuFlashMessage() = default;
 
@@ -62,7 +67,20 @@ struct MenuFlashMessage {
             strncpy(this->text, text, sizeof(this->text) - 1);
     }
 
+    void set_title(const char *title_text, const char *corner_text = nullptr) {
+        title[0] = '\0';
+        corner[0] = '\0';
+        if (title_text != nullptr)
+            strncpy(title, title_text, sizeof(title) - 1);
+        if (corner_text != nullptr)
+            strncpy(corner, corner_text, sizeof(corner) - 1);
+    }
+
     void format(char *buffer, size_t capacity) const {
+        if (title[0] != '\0') {
+            snprintf(buffer, capacity, "%s %s: %s", source, title, text);
+            return;
+        }
         if (source[0] != '\0' && text[0] != '\0')
             snprintf(buffer, capacity, "%s: %s", source, text);
         else

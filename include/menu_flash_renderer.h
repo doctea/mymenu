@@ -91,13 +91,15 @@
 	constexpr int menu_flash_text_padding = 5;
 	constexpr int menu_flash_box_max_height = 96;
 	constexpr int menu_flash_indicator_bar_height = 6;
+	constexpr int menu_flash_title_text_size = 2;		// MenuFlashMessage::title: double size
 	// the bar, the centre mark poking out above it, and a margin to the box's bottom edge
 	constexpr int menu_flash_indicator_height = menu_flash_indicator_bar_height + 5;
 
 	// How one box will be drawn: only as tall as its message needs.
 	struct MenuFlashBoxLayout {
 		int height = 0;
-		int heading_height = 0;
+		int heading_height = 0;		// the coloured band: the heading, and the title if there is one
+		int title_height = 0;
 		int text_size = 0;
 		int line_height = 0;
 		int used_lines = 1;
@@ -106,7 +108,9 @@
 	};
 
 	// Fits the message text at the largest size (up to message.max_text_size) that needs no more
-	// than 4 lines within max_height; at the smallest size, overlong text is truncated with "...".
+	// than 4 lines within max_height (the space this box may have; it is also capped at
+	// menu_flash_box_max_height, plus the title if there is one); at the smallest size, overlong text
+	// is truncated with "...".
 	inline void menu_flash_layout(
 		DisplayTranslator *display,
 		const MenuFlashMessage &message,
@@ -116,6 +120,19 @@
 	) {
 		display->setTextSize(0);
 		layout.heading_height = display->getRowHeight() + 4;
+		layout.title_height = 0;
+		if (message.title[0] != '\0') {
+			// the glyphs' own height (the classic 6x8 font, scaled), plus a pixel; getRowHeight()
+			// leaves a spare row's worth of space at larger sizes
+			display->setTextSize(menu_flash_title_text_size);
+			layout.title_height = display->currentCharacterWidth() * 8 / 6 + 1;
+			layout.heading_height += layout.title_height;
+			display->setTextSize(0);
+		}
+		// the title adds to the box rather than taking from the message's space
+		const int height_cap = menu_flash_box_max_height + layout.title_height;
+		if (max_height > height_cap)
+			max_height = height_cap;
 		layout.indicator_height = 0;
 		if (message.has_value_indicator)
 			layout.indicator_height = menu_flash_indicator_height;
@@ -233,9 +250,8 @@
 		display->setTextWrap(false);
 
 		const int bottom = display->height() - 2;
-		int max_height = (bottom - top - (slot_count - 1) * menu_flash_box_gap) / slot_count;
-		if (max_height > menu_flash_box_max_height)
-			max_height = menu_flash_box_max_height;
+		// each box's share of the space; menu_flash_layout() also caps it
+		const int max_height = (bottom - top - (slot_count - 1) * menu_flash_box_gap) / slot_count;
 
 		// lay out bottom-up: the last slot sits at the bottom of the screen
 		static MenuFlashBoxLayout layouts[MENU_FLASH_MAX_VISIBLE];
@@ -272,7 +288,8 @@
 			const int text_left = box_left + menu_flash_text_padding;
 			const int text_width = width - 2 * menu_flash_text_padding;
 
-			const int brightness = ((message.colour >> 11) & 31) * 299
+			const int brightness = 
+				((message.colour >> 11) & 31) * 299
 				+ ((message.colour >> 5) & 63) * 293
 				+ (message.colour & 31) * 114;
 			uint16_t heading_text = C_WHITE;
@@ -285,11 +302,34 @@
 
 			display->setTextSize(0);
 			char heading[4][MENU_FLASH_TEXT_MAX];
-			const int heading_width = text_width / display->currentCharacterWidth();
+			int heading_width = text_width / display->currentCharacterWidth();
+			const int corner_length = strlen(message.corner);
+			if (corner_length > 0)
+				heading_width -= corner_length + 1;
 			menu_flash_split_text(message.source, heading_width, 1, heading);
 			display->setTextColor(heading_text, message.colour);
 			display->setCursor(text_left, box_top + 3);
 			display->print(heading[0]);
+			if (corner_length > 0) {
+				// right-aligned on the heading row
+				display->setCursor(
+					text_left + text_width - corner_length * display->currentCharacterWidth(),
+					box_top + 3
+				);
+				display->print(message.corner);
+			}
+			if (layout.title_height > 0) {
+				const int title_top = box_top + 3 + display->getRowHeight() + 1;
+				display->setTextSize(menu_flash_title_text_size);
+				menu_flash_split_text(
+					message.title,
+					text_width / display->currentCharacterWidth(),
+					1,
+					heading
+				);
+				display->setCursor(text_left, title_top);
+				display->print(heading[0]);
+			}
 
 			display->setTextSize(layout.text_size);
 			display->setTextColor(C_WHITE, BLACK);

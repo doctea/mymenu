@@ -94,6 +94,10 @@ Set `max_text_size` (0-2) to cap the body's text size; the box uses the largest
 size up to that which fits. Set `wide = true` to draw the box nearly the full
 screen width, for a few more characters per line.
 
+`set_title("Euclidian Rhythms", "1/3")` adds a title in double-size text under
+the small heading, and a short note at the heading's right end. Both are
+optional; without them the box looks as before.
+
 On displays too small for a box, status and history remain available. Expiry
 occurs on the next ready display frame; applications that push frames separately
 may show a frame later than it was rendered.
