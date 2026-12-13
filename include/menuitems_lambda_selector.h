@@ -15,6 +15,9 @@ class LambdaSelectorControl : public LambdaNumberControl<DataType> {
 
     OptionList<option> *available_values = nullptr;
 
+    // turning past either end of the list carries on from the other end
+    bool wrap_around = false;
+
     LambdaSelectorControl(
         const char* label, 
         vl::Func<void(DataType)> setter_func,
@@ -92,10 +95,13 @@ class LambdaSelectorControl : public LambdaNumberControl<DataType> {
     virtual void increase_value() override {
         DataType idx = this->get_internal_value();
 
-        if ((DataType)idx>=this->getMaximumDataValue()) 
-            return; //idx = this->getMaximumDataValue(); //available_values->size();
-
-        idx++;
+        if ((DataType)idx>=this->getMaximumDataValue()) {
+            if (!this->wrap_around)
+                return;
+            idx = this->getMinimumDataValue();
+        } else {
+            idx++;
+        }
 
         //Serial.printf("%s: increase_value got new idx %i (corresponding to value %s)\n", this->label, idx, this->get_label_for_index(idx));
         this->set_internal_value((DataType)idx);
@@ -107,13 +113,16 @@ class LambdaSelectorControl : public LambdaNumberControl<DataType> {
     virtual void decrease_value() override {
         DataType idx = this->get_internal_value();
 
-        if ((DataType)idx==this->getMinimumDataValue())   // for protection against unsigned values wrapping around
-            return;
-
-        idx--;
-
-        if ((DataType)idx<this->getMinimumDataValue()) 
-            idx = this->getMinimumDataValue();
+        // checked before decrementing, for protection against unsigned values wrapping around
+        if ((DataType)idx==this->getMinimumDataValue()) {
+            if (!this->wrap_around)
+                return;
+            idx = this->getMaximumDataValue();
+        } else {
+            idx--;
+            if ((DataType)idx<this->getMinimumDataValue())
+                idx = this->getMinimumDataValue();
+        }
 
         this->set_internal_value((DataType)idx);
         if (this->direct) {
