@@ -37,6 +37,9 @@ class ActionListSource {
         virtual const char *title() { return nullptr; }
         // short key help shown under the list; nullptr = just the back hint
         virtual const char *hint() { return nullptr; }
+        // more about the cursor row, shown under the list when the item has set_show_detail(true);
+        // leave out empty for a blank line
+        virtual void detail_text(uint8_t, char *out, size_t size) { if (size > 0) out[0] = '\0'; }
 
         virtual ActionListResult on_select(uint8_t, ActionListNavigator &) { return ActionListResult::STAY; }
         // return true when handled

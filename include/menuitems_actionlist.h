@@ -29,6 +29,21 @@ class ActionListMenuItem : public MenuItem {
 
         ActionListNavigator &get_navigator() { return navigator; }
 
+        // Text size for the rows and the key hint (not the header).
+        // 0 (the default) leaves them at the size the header was drawn in.
+        void set_row_text_size(uint8_t size) { row_text_size = size; }
+
+        // The "^ v [back]=close" line under the opened list. Off by default when the context
+        // help footer is compiled in (it says what the controls do), otherwise on.
+        void set_show_key_hint(bool show) { show_key_hint = show; }
+
+        // A line under the opened list with the source's detail_text() for the cursor row,
+        // in its own text size so that it can hold more than a row does.
+        void set_show_detail(bool show, uint8_t text_size = 1) {
+            show_detail = show;
+            detail_text_size = text_size > 0 ? text_size : 1;
+        }
+
         virtual bool allow_takeover() override { return takeover; }
 
         virtual bool action_opened() override {
@@ -124,9 +139,14 @@ class ActionListMenuItem : public MenuItem {
 
         virtual int display(Coord pos, bool selected, bool opened) override {
             tft->setTextSize(1);
+            int end_y;
             if (opened && navigator.get_depth() > 0)
-                return display_opened(pos, selected);
-            return display_compact(pos, selected, opened);
+                end_y = display_opened(pos, selected);
+            else
+                end_y = display_compact(pos, selected, opened);
+
+            if (row_text_size > 0 || show_detail) tft->setTextSize(0);     // as header() leaves it
+            return end_y;
         }
 
     protected:
@@ -135,12 +155,26 @@ class ActionListMenuItem : public MenuItem {
         uint8_t compact_rows = 4;
         uint8_t open_rows = 8;
         bool takeover = false;
+        uint8_t row_text_size = 0;
+        #if ENABLE_MENU_CONTEXT_HELP
+            bool show_key_hint = false;
+        #else
+            bool show_key_hint = true;
+        #endif
+        bool show_detail = false;
+        uint8_t detail_text_size = 1;
         uint32_t last_signature = 0;
 
         uint16_t default_colour() const { return C_WHITE; }
 
-        uint8_t text_columns() const {
-            int columns = tft->characterWidth() > 0 ? tft->width() / tft->characterWidth() : MENU_C_MAX;
+        uint8_t text_columns() const { return text_columns(row_text_size); }
+
+        // how many characters of this text size fit across the screen
+        uint8_t text_columns(uint8_t text_size) const {
+            int character_width = tft->characterWidth();
+            // characterWidth() is for size 1 text, whatever size is set
+            if (text_size > 0) character_width *= text_size + tft->get_default_textsize();
+            int columns = character_width > 0 ? tft->width() / character_width : MENU_C_MAX;
             if (columns > MENU_C_MAX) columns = MENU_C_MAX;
             if (columns < 4) columns = 4;
             return (uint8_t)columns;
@@ -175,7 +209,15 @@ class ActionListMenuItem : public MenuItem {
         int line_y = 0;
         int line_advance = 8;
 
-        void begin_lines(int y) { line_y = y; }
+        // call after header(), which sets its own text size
+        void begin_lines(int y) {
+            line_y = y;
+            if (row_text_size > 0) set_line_text_size(row_text_size);
+        }
+        void set_line_text_size(uint8_t text_size) {
+            tft->setTextSize(text_size);
+            line_advance = 8 * (text_size + tft->get_default_textsize());
+        }
         int end_lines() const { return line_y; }
 
         // Prints text without auto-wrap, then moves to the next line plus ROW_GAP.
@@ -211,6 +253,22 @@ class ActionListMenuItem : public MenuItem {
             print_line(text, columns, x);
         }
 
+        // the detail line, ruled off from the rows above; always drawn, so the height is constant
+        void print_detail(ActionListSource *source, int16_t cursor, int x = 0) {
+            char text[MENU_C_MAX + 1];
+            text[0] = '\0';
+            if (cursor >= 0 && cursor < source->count())
+                source->detail_text((uint8_t)cursor, text, sizeof(text));
+
+            if (line_y < tft->height())
+                tft->drawLine(x, line_y, tft->width(), line_y, tft->halfbright_565(default_colour()));
+            line_y += 1 + ROW_GAP;
+            colours(false, default_colour(), BLACK);
+            set_line_text_size(detail_text_size);
+            print_line(text, text_columns(detail_text_size), x);
+            begin_lines(line_y);    // back to the row size, for the key hint
+        }
+
         virtual int display_compact(Coord pos, bool selected, bool opened) {
             tft->setCursor(pos.x, pos.y);
             pos.y = header(label, pos, selected, opened);
@@ -244,7 +302,8 @@ class ActionListMenuItem : public MenuItem {
             // so clip long titles to keep the header on one line
             char title[MENU_C_MAX + 1];
             const char *raw_title = source->title();
-            snprintf(title, sizeof(title), "%.*s", columns > 3 ? columns - 3 : 1,
+            const uint8_t title_columns = text_columns(0);      // the header isn't in the row text size
+            snprintf(title, sizeof(title), "%.*s", title_columns > 3 ? title_columns - 3 : 1,
                 raw_title != nullptr ? raw_title : label);
             tft->setCursor(pos.x, pos.y);
             pos.y = header(title, pos, selected, true);
@@ -276,6 +335,9 @@ class ActionListMenuItem : public MenuItem {
             if (!takeover)
                 for (; printed < available; ++printed)
                     print_line("", columns, pos.x);
+
+            if (show_detail) print_detail(source, cursor, pos.x);
+            if (!show_key_hint) return end_lines();
 
             colours(false, tft->halfbright_565(default_colour()), BLACK);
             const bool more_above = first > 0;
