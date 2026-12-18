@@ -2,6 +2,9 @@
 
 #include "shared_debug.h"
 #include <Arduino.h>
+#ifdef ENABLE_SD
+    #include <SD.h>     // before readFile() checks for Teensy's SdFat
+#endif
 
 #include "LinkedList.h"
 #include "menuitems.h"
@@ -48,20 +51,26 @@ class PageFileViewerMenuItem : public MenuItem {
         //page_last_line = last_found_break;
     }
 
-    bool readFile(const char *filename) {
-        const uint64_t MAX_FILE_SIZE = 1024 * 1024 * sizeof(char); // 1MB max file size for now, to avoid running out of memory
-        #ifdef ENABLE_SD
-        if (file_contents==nullptr) {
-            Serial_printf("Allocating %llu bytes for file_contents buffer...\n", MAX_FILE_SIZE);
-            file_contents = (char*)extmem_malloc(MAX_FILE_SIZE);  // allocate 1MB for file contents - todo: make this configurable, or at least define a constant for it
-            if (!file_contents) {
-                Serial_printf("Failed to allocate file_contents buffer of size %llu - won't be able to display file!\n", MAX_FILE_SIZE);
-                return false;
-            }
-        }
+    static const uint64_t MAX_FILE_SIZE = 1024 * 1024 * sizeof(char); // 1MB max file size for now, to avoid running out of memory
 
-        if (file_contents == nullptr) {
-            Serial_println("ERROR: file_contents is nullptr, cannot read file!");
+    // Allocates the file buffer once. Called from on_add(), so it happens while the menu is
+    // set up rather than on the first load; readFile() still calls it in case it hasn't run.
+    bool allocate_buffer() {
+        if (file_contents != nullptr) {
+            return true;
+        }
+        Serial_printf("Allocating %llu bytes for file_contents buffer...\n", MAX_FILE_SIZE);
+        file_contents = (char*)extmem_malloc(MAX_FILE_SIZE);
+        if (!file_contents) {
+            Serial_printf("Failed to allocate file_contents buffer of size %llu - won't be able to display file!\n", MAX_FILE_SIZE);
+            return false;
+        }
+        return true;
+    }
+
+    bool readFile(const char *filename) {
+        #ifdef ENABLE_SD
+        if (!allocate_buffer()) {
             return false;
         }
 
@@ -77,9 +86,13 @@ class PageFileViewerMenuItem : public MenuItem {
             return false;
         } 
         
-        // we should clear the file_contents buffer before reading new data into it, to avoid displaying old data if the new file is smaller than the previous one
-        
-        File f = SD.open(filename, FILE_READ);
+        #if defined(SD_FAT_TEENSY_MODIFIED) && defined(__arm__)
+            // Teensy's SD library: its SdFat file can live on the stack, where SD.open()
+            // would allocate a File object on every read
+            FsFile f = SD.sdfs.open(filename, O_RDONLY);    // (SD.h #undefs SDFAT_FILE, which is FsFile here)
+        #else
+            File f = SD.open(filename, FILE_READ);
+        #endif
         if (!f) {
             Serial_println("readFile: Error opening file for viewing!");
             file_size = 0;
@@ -88,8 +101,13 @@ class PageFileViewerMenuItem : public MenuItem {
             return false;
         }
 
-        if (f.size() > MAX_FILE_SIZE) {
-            Serial_printf("File %s exists and opened, but is %llu bytes, which exceeds the maximum allowed size of %llu bytes!\n", filename, SD.totalSize(), MAX_FILE_SIZE);
+        #if defined(SD_FAT_TEENSY_MODIFIED) && defined(__arm__)
+            const uint64_t size_on_card = f.fileSize();
+        #else
+            const uint64_t size_on_card = f.size();
+        #endif
+        if (size_on_card > MAX_FILE_SIZE) {
+            Serial_printf("File %s exists and opened, but is %llu bytes, which exceeds the maximum allowed size of %llu bytes!\n", filename, size_on_card, MAX_FILE_SIZE);
             f.close();
             file_size = 0;
             page_first_line = nullptr;
@@ -97,9 +115,10 @@ class PageFileViewerMenuItem : public MenuItem {
             return false;
         }
 
-        memset(file_contents, 0, MAX_FILE_SIZE);
-        file_size = f.size();
-        f.readBytes(file_contents, file_size);
+        // No need to clear the 1MB buffer first (that took a while in PSRAM on every load):
+        // display() and the knobs never look past file_size.
+        file_size = (unsigned int)size_on_card;
+        f.read((uint8_t *)file_contents, file_size);
         f.close();
 
         setFileContents(file_contents, file_size);
@@ -111,6 +130,7 @@ class PageFileViewerMenuItem : public MenuItem {
     virtual void on_add() override {
         MenuItem::on_add();
         this->height_lines = (tft->height() / tft->getRowHeight()) / 3;
+        this->allocate_buffer();
     }
 
     int render_list_header(Coord pos) {
