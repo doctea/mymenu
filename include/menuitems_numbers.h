@@ -174,6 +174,9 @@ class NumberControl : public NumberControlBase {
         constexpr DataType get_default_step_for_type(unsigned long step) {
             return (DataType)1;
         }
+        constexpr DataType get_default_step_for_type(unsigned int step) {    // uint32_t on desktop compilers
+            return (DataType)1;
+        }
         /*virtual DataType get_default_step_for_type(unsigned long long step) {
             return 1;
         }*/
