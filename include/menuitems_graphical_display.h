@@ -33,7 +33,7 @@ class GraphicalValueDisplay : public MenuItem {
         return pos.y;
     }
 
-    virtual void update_ticks(uint32_t tick) override {
+    virtual void update_ticks(unsigned long tick) override {    // unsigned long, as in MenuItem: uint32_t is a different type on desktop compilers
         //float value = ((float)(*target_variable - min_limit)) / (float)max_limit;
         float value;
         
