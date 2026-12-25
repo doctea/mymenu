@@ -29,6 +29,7 @@ const submenuBack = between(submenuHeader, '        virtual bool button_back() o
 const source = `
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -86,6 +87,7 @@ int main() {
 
 const transferSource = `
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 #define IF_MENU_PERF_PARTIAL_UPDATES(statement)
@@ -180,6 +182,7 @@ int main() {
 const submenuScrollSource = `
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 using std::max;
@@ -263,6 +266,7 @@ int main() {
 const submenuMeasureSource = `
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 using std::max;
