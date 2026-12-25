@@ -32,17 +32,17 @@ add their own pages and controls (BPM and clock, scales and chords, modulation, 
 
 ## Displays
 
-Pick one with a build flag. Each wraps a display library in a `DisplayTranslator`; supporting
+Pick one with a build flag (and include `tft.h`, or the display's header directly). Each wraps a display library in a `DisplayTranslator`; supporting
 another display means writing one more wrapper class.
 
 | Build flag | Class | Library | Platform |
 |---|---|---|---|
 | `TFT_ILI9341_T3N` | `DisplayTranslator_ILI9341_T3N` | [ILI9341_t3n](https://github.com/KurtE/ILI9341_t3n) | Teensy |
 | `TFT_ST7789_T3` | `DisplayTranslator_STeensy` | ST7789_t3 | Teensy |
-| `TFT_ST7789_T3_BIG` | `DisplayTranslator_STeensy_Big` | ST7789_t3, larger panels | Teensy |
+| `TFT_ST7789_T3` + `TFT_ST7789_T3_BIG` | `DisplayTranslator_STeensy_Big` | ST7789_t3, larger panels | Teensy |
 | `TFT_BODMER` | `DisplayTranslator_Bodmer` | [TFT_eSPI](https://github.com/doctea/TFT_eSPI) (doctea's patched fork on RP2040) | RP2040/RP2350 |
 | `TFT_ST7789` | `DisplayTranslator_ST7789` | Adafruit ST7789 / GFX | any |
-| `TFT_SSOLED` | `DisplayTranslator_SSOLED` | ss_oled | old and probably broken |
+| `TFT_SSOLED` | `DisplayTranslator_SS_OLED` | ss_oled | old and probably broken |
 
 Your project also `#define`s `DisplayTranslator_Configured` as the class it uses, and sets the
 panel's pins, size and rotation (`TFT_CS`, `TFT_DC`, `TFT_RST`, `TFT_WIDTH`, `TFT_HEIGHT`,
