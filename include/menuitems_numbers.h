@@ -224,7 +224,8 @@ class NumberControl : public NumberControlBase {
                 sprintf(fmt, "%-5u", (unsigned long long) value);
             return fmt;
         }*/
-        virtual const char *getFormattedValue(int32_t value) {
+        // long, not int32_t: on ARM int32_t is long anyway, and on desktop compilers int32_t is int, which clashed with the int overload
+        virtual const char *getFormattedValue(long value) {
             if (this->override_output != nullptr && (DataType)value == (DataType)this->override_output->value) {
                 return this->override_output->label;
             }
