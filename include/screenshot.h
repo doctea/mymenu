@@ -44,7 +44,7 @@
     #include "display_st7789.h"
 #endif
 #ifdef TFT_ST7789_T3
-    #include "display_ST7789_t3.h"
+    #include "display_st7789_t3.h"
 #elif defined(TFT_ST7789_T3_BIG)
     #include "display_st7789_t3_big.h"
 #elif defined(TFT_ILI9341_T3N)
