@@ -1,7 +1,7 @@
 // mymenu: two pages of controls on an ILI9341 display, driven by an encoder and two buttons.
 //
 // Hardware (Teensy 4.x): a 320x240 ILI9341 on SPI (SCLK 13, MOSI 11, MISO 12, CS 9, DC 10);
-// an encoder on pins 2 and 3 with its push button on 4; a Back button on 5. These are Nexus6's
+// an encoder on pins 2 and 3 with its push button on 4; a Back button on 5. These are Penfield's
 // pins; change them in the build flags to suit your wiring.
 //
 // Build flags:

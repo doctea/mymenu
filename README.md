@@ -4,9 +4,9 @@ A menu and UI framework for Arduino-platform music devices with a colour screen,
 encoder and a couple of buttons. You describe pages of controls in code; mymenu draws them,
 handles the encoder and buttons, and can mirror the screen to a desktop viewer over USB serial.
 
-![Nexus6 screen, captured with the remote viewer](remote_viewer/screenshot_1792711471.png)
+![Penfield screen, captured with the remote viewer](remote_viewer/screenshot_1792711471.png)
 
-Runs on Teensy 4.x and RP2040/RP2350. Used by [Nexus6](https://github.com/doctea/usb_midi_clocker)
+Runs on Teensy 4.x and RP2040/RP2350. Used by [Penfield](https://github.com/doctea/usb_midi_clocker)
 and [Microlidian](https://github.com/doctea/Microlidian). [midihelpers](https://github.com/doctea/midihelpers),
 [parameters](https://github.com/doctea/parameters) and [seqlib](https://github.com/doctea/seqlib)
 add their own pages and controls (BPM and clock, scales and chords, modulation, sequencer patterns).
@@ -99,7 +99,7 @@ void loop() {
 
 ![The example's first page](examples/hello_menu/screenshot.png)
 
-The example has been built and run on the desktop against the Nexus6 desktop-sim shim (the
+The example has been built and run on the desktop against the desktop-sim shim from Penfield (the
 screenshot is from that run), but not yet on hardware.
 
 ## Installing
