@@ -1,25 +1,123 @@
-This work is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
-
 # mymenu
 
-Still very much a WIP, as are (currently) both of the projects that rely on it.  Get in touch if you've some interest in using or contributing to this.
- 
-UI providing framework and menu item classes for displaying using the ST7789_t3 library, ILI9341_T3n library, and the Bodmer gfx library (atrophied/probably non-working ss_oled library code too).  With rotary encoder and a couple of buttons for input.  Should be relatively simple to support other libraries/displays by writing a thin wrapper around it (ie write a new DisplayTranslator_XYZLibrary and plumb it into the library appropriately).
+A menu and UI framework for Arduino-platform music devices with a colour screen, a rotary
+encoder and a couple of buttons. You describe pages of controls in code; mymenu draws them,
+handles the encoder and buttons, and can mirror the screen to a desktop viewer over USB serial.
 
-Used by the [usb_midi_clocker](https://github.com/doctea/usb_midi_clocker) and [Microlidian](https://github.com/doctea/Microlidian) projects.
+![Nexus6 screen, captured with the remote viewer](remote_viewer/screenshot_1792711471.png)
 
-See those projects for example of use & extending with new controls.
+Runs on Teensy 4.x and RP2040/RP2350. Used by [Nexus6](https://github.com/doctea/usb_midi_clocker)
+and [Microlidian](https://github.com/doctea/Microlidian). [midihelpers](https://github.com/doctea/midihelpers),
+[parameters](https://github.com/doctea/parameters) and [seqlib](https://github.com/doctea/seqlib)
+add their own pages and controls (BPM and clock, scales and chords, modulation, sequencer patterns).
 
-Uses [midihelpers](https://github.com/doctea/midihelpers) library, which also provides controls for manipulating BPM and clock source settings.
+> **Status:** in active use in the projects above. APIs still change between versions; pin a
+> version (tag) in your `platformio.ini`. Questions and contributions are welcome via issues.
 
-(sidenhancy_version branch is older version that (should) work with [sidenhancy](https://github.com/doctea/sidenhancy) - but that whole project is unfinished and probably coderotting by now)
+## What's in it
 
-Also extended by the [parameters](https://github.com/doctea/parameters) library to implement configurable ADC inputs with mapping to configurable parameters.
+- **Pages and groups**, with a page strip, quick-jump between recent and pinned pages, and
+  go-to jumps from one control to another page ([README-go-to-jumps.md](README-go-to-jumps.md))
+- **Controls:** numbers (direct, lambda, or bound to an object's getter/setter), toggles and
+  multi-toggles, selectors and object selectors, actions with optional confirmation, action lists,
+  separators, sub-menu bars that pack several controls on one line, pop-outs, pinned panels, and
+  graphical displays
+- **Viewers:** message log, file viewer, page/list viewers
+- **Remote viewer:** stream the screen to [`remote_viewer/viewer.py`](remote_viewer) over USB
+  serial, with full encoder and button control from the keyboard, page sweeps and frame saving
+  (`ENABLE_REMOTE_VIEWER`)
+- **Context help footer**, **flash messages** and **direct-control feedback** (described below)
+- **Partial redraws:** only items that changed are drawn again (`MENU_PERF_PARTIAL_UPDATES`; see
+  [docs/render-options.md](docs/render-options.md))
 
-# Requirements
+## Displays
 
-- (on rp2040 only) [patched bodme/TFT_eSPI library](https://github.com/doctea/TFT_eSPI) needed to fix bug with wrapping not working (leading to missing headers from menus?)
-- [Functional-Vlpp](https://registry.platformio.org/libraries/khoih-prog/Functional-Vlpp/installation) library for lambda support
+Pick one with a build flag. Each wraps a display library in a `DisplayTranslator`; supporting
+another display means writing one more wrapper class.
+
+| Build flag | Class | Library | Platform |
+|---|---|---|---|
+| `TFT_ILI9341_T3N` | `DisplayTranslator_ILI9341_T3N` | [ILI9341_t3n](https://github.com/KurtE/ILI9341_t3n) | Teensy |
+| `TFT_ST7789_T3` | `DisplayTranslator_STeensy` | ST7789_t3 | Teensy |
+| `TFT_ST7789_T3_BIG` | `DisplayTranslator_STeensy_Big` | ST7789_t3, larger panels | Teensy |
+| `TFT_BODMER` | `DisplayTranslator_Bodmer` | [TFT_eSPI](https://github.com/doctea/TFT_eSPI) (doctea's patched fork on RP2040) | RP2040/RP2350 |
+| `TFT_ST7789` | `DisplayTranslator_ST7789` | Adafruit ST7789 / GFX | any |
+| `TFT_SSOLED` | `DisplayTranslator_SSOLED` | ss_oled | old and probably broken |
+
+Your project also `#define`s `DisplayTranslator_Configured` as the class it uses, and sets the
+panel's pins, size and rotation (`TFT_CS`, `TFT_DC`, `TFT_RST`, `TFT_WIDTH`, `TFT_HEIGHT`,
+`SCREEN_ROTATION` and so on).
+
+## Inputs
+
+An encoder on `ENCODER_KNOB_L`/`ENCODER_KNOB_R` (with `ENCODER_STEP_DIVISOR`), Select on
+`PIN_BUTTON_A`, Back on `PIN_BUTTON_B` (long press opens quick-jump), and an optional right-hand
+button on `PIN_BUTTON_C`. Your project defines the `Encoder knob` and `Button pushButtonA`/`B`/`C`
+objects that mymenu reads (`ENCODER_DURING_SETUP` makes `knob` a pointer, for RP2040 cores that
+need it created in `setup()`). A 4x4 button matrix (`ENABLE_BUTTON_MATRIX`) and keypads are also
+supported.
+
+## Quick example
+
+From [`examples/hello_menu`](examples/hello_menu):
+
+```cpp
+#include "display_ili9341_t3n.h"
+#define DisplayTranslator_Configured DisplayTranslator_ILI9341_T3N
+#include "menu.h"
+#include "menu_io.h"
+#include "menuitems_numbers.h"
+#include "menuitems_lambda.h"
+#include "menuitems_action.h"
+
+Encoder knob(ENCODER_KNOB_L, ENCODER_KNOB_R);
+Button pushButtonA, pushButtonB;
+DisplayTranslator_Configured display;
+Menu *menu;
+uint8_t tempo = 120;
+bool running = true;
+
+void setup() {
+    // ...attach the buttons...
+    display.init();
+    menu = new Menu(&display, true);
+    menu->add(new DirectNumberControl<uint8_t>("Tempo", &tempo, tempo, 40, 240));
+    menu->add(new LambdaToggleControl("Running",
+        [](bool v) { running = v; }, []() -> bool { return running; }));
+    menu->add_page("Tools");
+    menu->add(new ActionConfirmItem("Reset", reset_everything));
+    menu->select_page(0);
+    menu->start();
+}
+
+void loop() {
+    menu->update_inputs();
+    menu->update_ticks(millis() / 20);
+    menu->display();
+}
+```
+
+![The example's first page](examples/hello_menu/screenshot.png)
+
+The example has been built and run on the desktop against the Nexus6 desktop-sim shim (the
+screenshot is from that run), but not yet on hardware.
+
+## Installing
+
+```ini
+lib_deps =
+    https://github.com/doctea/foundling
+    https://github.com/doctea/mymenu
+    https://github.com/doctea/Functional-Vlpp      ; doctea's fork
+    vortigont/LinkedList
+    thomasfredericks/Bounce2
+    paulstoffregen/Encoder
+    ; plus the library for your display, e.g.
+    https://github.com/KurtE/ILI9341_t3n
+```
+
+Your project must also provide `int freeRam()` (and on Teensy 4.1 `int freeExtRam(bool)`), which
+the menu uses for its memory readout.
 
 ## Context help footer
 
@@ -166,10 +264,26 @@ Run the focused C++11/UBSan regression with Node.js and `g++` available:
 node test/object_selector_host_test.js
 ```
 
-## todo
+## Tests
 
-- Refactor to improve inheritance and reusability of the menu item code?
-- Refactor to handle different underlying datatypes better?
-- Make work with sidenhancy again
-- ~~Make work with the ILI9341 library~~
-- ILI9341 library doesn't correctly draw separators; as if the font height doesnt get reported properly, or \n isn't obeyed, or similar?
+Host tests compile parts of the library with g++ and check them with Node.js:
+
+```sh
+node test/menu_scroll_host_test.js
+node test/menu_context_help_host_test.js
+node test/direct_control_feedback_host_test.js
+node test/object_selector_host_test.js
+```
+
+## More
+
+- [docs/render-options.md](docs/render-options.md): display, rendering and viewer build flags
+- [README-ADDING-HELP.md](README-ADDING-HELP.md): context help for your own controls
+- [README-go-to-jumps.md](README-go-to-jumps.md): jumping from a control to another page
+- [remote_viewer/README.md](remote_viewer/README.md): the desktop viewer
+- [docs/TODO.md](docs/TODO.md): older TODO list
+
+## Licence
+
+The previous README said [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). No
+`LICENSE` file has been added yet.
