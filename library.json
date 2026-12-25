@@ -1,10 +1,25 @@
-{ 
+{
 	"name": "mymenu",
 	"version": "0.7.8",
-	"dependencies": { "foundling": "*" },
+	"description": "Menu and UI framework for Arduino music devices with a colour screen, an encoder and buttons: pages of controls, partial redraws, and a desktop remote viewer over USB serial.",
+	"keywords": ["menu", "ui", "tft", "display", "encoder", "ili9341", "st7789", "teensy", "rp2040"],
+	"authors": [{ "name": "Tristan Rowley", "url": "https://github.com/doctea" }],
 	"repository":
 	{
 		"type": "git",
 		"url": "https://github.com/doctea/mymenu.git"
+	},
+	"homepage": "https://github.com/doctea/mymenu",
+	"frameworks": ["arduino"],
+	"platforms": ["teensy", "raspberrypi"],
+	"dependencies": {
+		"foundling": "https://github.com/doctea/foundling",
+		"Functional-Vlpp": "https://github.com/doctea/Functional-Vlpp",
+		"vortigont/LinkedList": "*",
+		"thomasfredericks/Bounce2": "*",
+		"paulstoffregen/Encoder": "*"
+	},
+	"export": {
+		"exclude": ["test", "docs", ".github"]
 	}
 }

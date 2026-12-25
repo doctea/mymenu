@@ -1,0 +1,22 @@
+name: Host tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Menu viewport and scrolling
+        run: node test/menu_scroll_host_test.js
+      - name: Context help footer
+        run: node test/menu_context_help_host_test.js
+      - name: Direct control feedback
+        run: node test/direct_control_feedback_host_test.js
+      - name: Object selector
+        run: node test/object_selector_host_test.js
