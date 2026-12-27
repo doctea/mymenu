@@ -13,14 +13,16 @@ const { spawnSync } = require('child_process');
 const { removeTree } = require('./host_test_util');
 
 const include = path.resolve(__dirname, '..', 'include');
-const read = (name) => fs.readFileSync(path.join(include, name), 'utf8');
+// line endings depend on the checkout
+const readText = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+const read = (name) => readText(path.join(include, name));
 const menuHeader = read('menu.h');
 const itemsHeader = read('menuitems.h');
 const submenuHeader = read('submenuitem.h');
 const multitoggleHeader = read('menuitems_object_multitoggle.h');
 const numbersHeader = read('menuitems_numbers.h');
-const contextHelpSource = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'menu_context_help.cpp'), 'utf8').replace(/\r\n/g, '\n');
-const itemsSource = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'menuitems.cpp'), 'utf8');
+const contextHelpSource = readText(path.resolve(__dirname, '..', 'src', 'menu_context_help.cpp'));
+const itemsSource = readText(path.resolve(__dirname, '..', 'src', 'menuitems.cpp'));
 
 function between(text, begin, finish) {
     const first = text.indexOf(begin);
