@@ -214,6 +214,10 @@ int Menu::display() {
             tft->set_dirty_region(0, tft->height());
         }
     #else
+        // Everything is redrawn each frame, and an item whose popup is still open sets it again when it
+        // draws. Without this, a bar that closed along with its popup would leave the popup showing.
+        this->close_overlay();
+
         #if ENABLE_MENU_FLASH
             if (flash_repaint)
                 tft->clear(true);
