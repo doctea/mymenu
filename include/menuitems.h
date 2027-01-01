@@ -8,6 +8,7 @@
 
 #include "shared_debug.h"
 #include <Arduino.h>
+#include <GenericList.h>
 #ifdef MENU_ITEM_ARENA
 #include "menu_arena.h"
 #endif
@@ -103,56 +104,22 @@ void format_menu_line(
     const char* fmt_string = " %s: "
 );
 
-// Lightweight flat-array list to replace LinkedList<option> in selector controls.
-// Eliminates per-entry malloc overhead (LinkedList paid 8-byte alloc overhead per 8-byte option node).
+// GenericList of the options in a selector control, plus removal by label.
+// T needs a `label` member.
 template<typename T>
-class OptionList {
-    T* _items = nullptr;
-    uint16_t _count = 0;
-    uint16_t _capacity = 0;
-
-    void grow() {
-        uint16_t new_cap = (_capacity == 0) ? 8 : (_capacity + 8);
-        T* new_items = (T*)realloc(_items, new_cap * sizeof(T));
-        if (new_items == nullptr) return;
-        _items = new_items;
-        _capacity = new_cap;
-    }
-
+class OptionList : public GenericList<T> {
 public:
-    OptionList() = default;
-    ~OptionList() { free(_items); }
-    OptionList(const OptionList&) = delete;
-    OptionList& operator=(const OptionList&) = delete;
-
-    void add(T item) {
-        if (_count >= _capacity) grow();
-        if (_count < _capacity) _items[_count++] = item;
-    }
-    T& get(int idx) { return _items[idx]; }
-    const T& get(int idx) const { return _items[idx]; }
-    uint16_t size() const { return _count; }
-    bool empty() const { return _count == 0; }
-    void clear() { _count = 0; }
+    using GenericList<T>::remove;
 
     void remove(const char *label_to_remove) {
-        for (int i = 0; i < _count; ++i) {
-            if (strcmp(_items[i].label, label_to_remove) == 0) {
-                // Shift remaining items down to fill the gap
-                for (int j = i; j < _count - 1; ++j) {
-                    _items[j] = _items[j + 1];
-                }
-                --_count;
+        for (int i = 0; i < (int)this->size(); ++i) {
+            if (strcmp((*this)[i].label, label_to_remove) == 0) {
+                this->remove(i);
                 return;
             }
         }
     }
     // todo: add a 'remove by value' function too
-
-    T* begin() { return _items; }
-    T* end()   { return _items + _count; }
-    const T* begin() const { return _items; }
-    const T* end()   const { return _items + _count; }
 };
 
 // basic line

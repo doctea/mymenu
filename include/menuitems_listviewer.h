@@ -1,9 +1,7 @@
-#ifndef MENUITEMS_LISTVIEWER__INCLUDED
-#define MENUITEMS_LISTVIEWER__INCLUDED
-
+#pragma once
+#include <GenericList.h>
 #include <Arduino.h>
 
-#include "LinkedList.h"
 #include "menuitems.h"
 
 class ListViewerMenuItem : public MenuItem {
@@ -12,9 +10,9 @@ class ListViewerMenuItem : public MenuItem {
     unsigned int height_lines = 0;
     unsigned int start_line = 0;
 
-    LinkedList<String> *list_contents = nullptr; //new LinkedList<String>();
+    GenericList<String> *list_contents = nullptr; //new GenericList<String>();
 
-    ListViewerMenuItem(const char *label, LinkedList<String> *list_contents = nullptr) : MenuItem(label) {
+    ListViewerMenuItem(const char *label, GenericList<String> *list_contents = nullptr) : MenuItem(label) {
         this->list_contents = list_contents;
     }
 
@@ -31,7 +29,7 @@ class ListViewerMenuItem : public MenuItem {
     virtual int display(Coord pos, bool selected, bool opened) override {
         tft->setCursor(pos.x,pos.y);
         //char label[MENU_C_MAX];
-        //sprintf(label, "%s: %s (%i)", this->label, filename.c_str(), file_contents->size());
+        //sprintf(label, "%s: %s (%i)", this->label, filename.c_str(), list_contents->size());
         pos.y = header(label, pos, selected, opened);
 
         pos.y = this->render_list_header(pos);
@@ -106,6 +104,3 @@ class CircularListViewerMenuItem : public MenuItem {
         return true;
     }
 };
-
-
-#endif

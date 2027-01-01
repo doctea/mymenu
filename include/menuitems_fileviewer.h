@@ -15,10 +15,8 @@
 class FileViewerMenuItem : public ListViewerMenuItem {
     String filename = "";
 
-    //LinkedList<String> *file_contents = new LinkedList<String>();
-
     public:
-    FileViewerMenuItem(const char *label) : ListViewerMenuItem(label, new LinkedList<String>()) {
+    FileViewerMenuItem(const char *label) : ListViewerMenuItem(label, new GenericList<String>()) {
     }
     
     virtual void on_add() override {

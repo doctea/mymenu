@@ -27,6 +27,7 @@ const source = `
 #include <iostream>
 #include <type_traits>
 #include <vector>
+#include "GenericList.h"
 #define F(value) value
 #define Serial_flush() ((void)0)
 #define Serial_printf(...) ((void)0)
@@ -272,7 +273,8 @@ try {
     const compiler = spawnSync(process.env.CXX || 'g++', [
         '-std=c++11', '-Wall', '-Wextra', '-Werror=format', '-Werror=return-type',
         '-Wno-unused-parameter', '-Wno-unused-variable', '-fno-permissive', '-fmax-errors=8',
-        '-fsanitize=undefined', '-fno-sanitize-recover=all', sourcePath, '-o', binary,
+        '-fsanitize=undefined', '-fno-sanitize-recover=all',
+        '-I' + path.resolve(__dirname, '..', '..', 'foundling', 'include'), sourcePath, '-o', binary,
     ], { encoding: 'utf8' });
     if (compiler.error) throw compiler.error;
     process.stdout.write(compiler.stdout || '');

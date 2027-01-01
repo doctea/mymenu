@@ -10,8 +10,7 @@
 //   -DTFT_WIDTH=320 -DTFT_HEIGHT=240 -DSCREEN_ROTATION=1
 //   -DENCODER_KNOB_L=2 -DENCODER_KNOB_R=3 -DENCODER_STEP_DIVISOR=4
 //   -DPIN_BUTTON_A=4 -DPIN_BUTTON_B=5
-// Libraries: foundling, mymenu, ILI9341_t3n, Encoder, Bounce2, Functional-Vlpp (doctea fork),
-//            LinkedList.
+// Libraries: foundling, mymenu, ILI9341_t3n, Encoder, Bounce2, Functional-Vlpp (doctea fork).
 //
 // Turn the knob to move between items and pages, push to open an item, Back to go back.
 // Add -DENABLE_REMOTE_VIEWER to mirror the screen to remote_viewer/viewer.py over USB serial.

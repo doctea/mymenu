@@ -16,7 +16,6 @@
 	"dependencies": {
 		"foundling": "https://github.com/doctea/foundling",
 		"Functional-Vlpp": "https://github.com/doctea/Functional-Vlpp",
-		"vortigont/LinkedList": "*",
 		"thomasfredericks/Bounce2": "*",
 		"paulstoffregen/Encoder": "*"
 	},

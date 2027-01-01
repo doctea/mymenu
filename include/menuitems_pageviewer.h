@@ -6,7 +6,6 @@
     #include <SD.h>     // before readFile() checks for Teensy's SdFat
 #endif
 
-#include "LinkedList.h"
 #include "menuitems.h"
 
 // implement file viewer by copying entire file into extmem

@@ -36,19 +36,14 @@
 
 #include "bpm.h"       // PPQN, TICKS_PER_STEP, TICKS_PER_BAR, BPM_PHASE_TICKS
 
-#include "GenericList.h"
 #include "mymenu.h"
 #include "menu_io.h"
 
-#include <LinkedList.h>
+#include <GenericList.h>
 #include "menuitems.h"
 #include "colours.h"
 
 #include "menu_messages.h"
-//#include "menuitems_pinned.h"
-
-//FLASHMEM // causes a section type conflict with 'void Menu::add(LinkedList<MenuItem*>*, uint16_t)'
-//void setup_menu(bool button_pressed_state = HIGH);
 
 #if defined(__arm__) && defined(CORE_TEENSY)
     extern unsigned long _heap_start;
@@ -66,45 +61,19 @@
 // todo: add some kind of page grouping system to allow for like 'Output' pages and 'Pattern' pages and 'CV' pages etc, and then show the group name in the header of each page; maybe also add a 'grouped page index' menu item that shows all pages grouped by their group, to make it easier to find things when there are lots of pages
 // eg a page_group_t struct 
 
-// Lightweight flat-array list for MenuItem pointers.
-// Replaces LinkedList<MenuItem*> for page and SubMenuItem item storage.
-// Saves ~12 bytes per item (vs 8-byte ListNode + 8-byte malloc overhead for a 4-byte pointer).
+// List of MenuItem pointers for page and SubMenuItem item storage.
+// Wraps a GenericList rather than inheriting from it, so that every add and remove
+// keeps the cached openable/selectable counts right.
 class MenuItemList {
-    MenuItem** _items = nullptr;
-    uint16_t _count = 0;
-    uint16_t _capacity = 0;
+    GenericList<MenuItem*> _items;
     uint16_t _openable_count = 0;
     uint16_t _selectable_count = 0;
 
-    bool resize(uint16_t capacity) {
-        MenuItem** new_items = nullptr;
-        if (capacity > 0) {
-            new_items = new (std::nothrow) MenuItem*[capacity];
-            if (new_items == nullptr) return false;
-            for (uint16_t index = 0; index < _count; ++index)
-                new_items[index] = _items[index];
-        }
-        delete[] _items;
-        _items = new_items;
-        _capacity = capacity;
-        return true;
-    }
-
-    void grow() {
-        resize((_capacity == 0) ? 8 : (_capacity + 8));
-    }
-
 public:
-    MenuItemList() = default;
-    ~MenuItemList() { delete[] _items; }
-
-    MenuItemList(const MenuItemList&) = delete;
-    MenuItemList& operator=(const MenuItemList&) = delete;
-
     void add(MenuItem* m) {
-        if (_count >= _capacity) grow();
-        if (_count >= _capacity) return;
-        _items[_count++] = m;
+        const uint16_t old_size = _items.size();
+        _items.add(m);
+        if (_items.size() == old_size) return;  // out of memory, so nothing was added
         if (m != nullptr && m->is_openable()) {
             _openable_count++;  // increment cached count of openable items
         }
@@ -113,43 +82,34 @@ public:
         }
     }
 
-    MenuItem* get(int idx) const {
-        if (idx < 0 || idx >= (int)_count) return nullptr;
-        return _items[idx];
-    }
+    MenuItem* get(int idx) const { return _items.get(idx); }
 
-    uint16_t size() const { return _count; }
-    bool empty() const { return _count == 0; }
+    uint16_t size() const { return _items.size(); }
+    bool empty() const { return _items.empty(); }
 
     void clear() { 
-        _count = 0; 
+        _items.clear();
         _openable_count = 0;  // reset cached count of openable items
         _selectable_count = 0;  // reset cached count of selectable items
     }
 
     // Release unused capacity after all items have been added
-    void shrink_to_fit() {
-        if (_capacity > _count)
-            resize(_count);
-    }
+    void shrink_to_fit() { _items.shrink_to_fit(); }
 
     void remove(int idx) {
-        if (idx < 0 || idx >= (int)_count) return;
-        if (_items[idx] != nullptr && _items[idx]->is_openable()) {
+        MenuItem* m = _items.get(idx);
+        if (m != nullptr && m->is_openable()) {
             _openable_count--;  // decrement cached count of openable items
         }
-        if (_items[idx] != nullptr && _items[idx]->is_selectable()) {
+        if (m != nullptr && m->is_selectable()) {
             _selectable_count--;  // decrement cached count of selectable items
         }
-        for (int i = idx; i < (int)_count - 1; ++i) {
-            _items[i] = _items[i + 1];
-        }
-        --_count;
+        _items.remove(idx);
     }
     MenuItem *get_and_remove_by_label(const char* label) {
-        for (int i = 0; i < (int)_count; ++i) {
-            if (_items[i] != nullptr && strcmp(_items[i]->get_label(), label) == 0) {
-                MenuItem* item = _items[i];
+        for (int i = 0; i < (int)_items.size(); ++i) {
+            MenuItem* item = _items.get(i);
+            if (item != nullptr && strcmp(item->get_label(), label) == 0) {
                 remove(i);
                 return item;
             }
@@ -165,11 +125,11 @@ public:
         return _selectable_count;
     }
 
-    // Iterator support — begin()/end() return MenuItem** so range-based for yields MenuItem*
-    MenuItem** begin() { return _items; }
-    MenuItem** end()   { return _items + _count; }
-    const MenuItem** begin() const { return (const MenuItem**)_items; }
-    const MenuItem** end()   const { return (const MenuItem**)_items + _count; }
+    // Iterator support, so range-based for yields MenuItem*
+    MenuItem** begin() { return _items.begin(); }
+    MenuItem** end()   { return _items.end(); }
+    MenuItem* const* begin() const { return _items.begin(); }
+    MenuItem* const* end()   const { return _items.end(); }
 };
 
 struct MenuViewportResult {

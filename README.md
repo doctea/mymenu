@@ -109,7 +109,6 @@ lib_deps =
     https://github.com/doctea/foundling
     https://github.com/doctea/mymenu
     https://github.com/doctea/Functional-Vlpp      ; doctea's fork
-    vortigont/LinkedList
     thomasfredericks/Bounce2
     paulstoffregen/Encoder
     ; plus the library for your display, e.g.
